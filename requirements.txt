@@ -1,0 +1,17 @@
+# RAG From Scratch - Educational Demo
+# Python 3.10+ required
+
+# LLM & Embeddings (OpenAI-compatible client for LM Studio)
+openai>=1.0.0
+
+# Vector Store
+chromadb>=0.4.0
+
+# PDF Processing
+pymupdf>=1.23.0
+
+# Web UI
+streamlit>=1.28.0
+
+# Utilities
+python-dotenv>=1.0.0
