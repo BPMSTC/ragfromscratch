@@ -1,42 +1,23 @@
-# Virtual environment
-venv/
-.venv/
-env/
-
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
+.pytest_cache/
+.venv/
+venv/
+env/
 
-# ChromaDB vector database (recreated from documents)
-chroma_db/
+# Environment & secrets
+.env
 
-# IDE settings
-.idea/
-.vscode/
-*.swp
-*.swo
+# Generated runtime index (auto-rebuilt on first run)
+data/vector_store.json
+data/active_outdated.flag
+data/uploads/
 
-# OS files
+# OS / Editor
 .DS_Store
 Thumbs.db
-
-# Environment variables
-.env
-.env.local
-
-# Jupyter notebooks checkpoints
-.ipynb_checkpoints/
-
-# Distribution / packaging
-dist/
-build/
-*.egg-info/
-
-# Logs
-*.log
-
-# Test coverage
-.coverage
-htmlcov/
+.vscode/
+.idea/

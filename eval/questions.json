@@ -1,0 +1,205 @@
+[
+  {
+    "id": "Q01",
+    "category": "Synonym / Semantics",
+    "question": "I forgot my login — how do I regain access to my campus account?",
+    "expected_sources": ["01_it_security_and_accounts.html"],
+    "expected_answer_terms": ["id.northstar.edu/recover", "token", "15 minutes"],
+    "expected_answer_summary": "Use id.northstar.edu/recover with a 6-digit hardware token (expires in 15 minutes)."
+  },
+  {
+    "id": "Q02",
+    "category": "Direct Fact",
+    "question": "Where should I go if my MFA hardware token is lost or damaged?",
+    "expected_sources": ["01_it_security_and_accounts.html"],
+    "expected_answer_terms": ["innovation hall", "118", "photo id"],
+    "expected_answer_summary": "IT Help Desk in Innovation Hall, Room 118, with a valid photo ID."
+  },
+  {
+    "id": "Q03",
+    "category": "Direct Fact",
+    "question": "Which encrypted Wi-Fi network should laptops connect to?",
+    "expected_sources": ["01_it_security_and_accounts.html"],
+    "expected_answer_terms": ["northstar-secure", "wpa3"],
+    "expected_answer_summary": "Northstar-Secure using enterprise WPA3 credentials."
+  },
+  {
+    "id": "Q04",
+    "category": "Exact Code",
+    "question": "Which form registers an IoT lab device by MAC address?",
+    "expected_sources": ["01_it_security_and_accounts.html"],
+    "expected_answer_terms": ["net-40", "mac"],
+    "expected_answer_summary": "Network Registration Form NET-40."
+  },
+  {
+    "id": "Q05",
+    "category": "Direct Fact",
+    "question": "How much encrypted cloud storage does each student receive and how long are snapshots kept?",
+    "expected_sources": ["01_it_security_and_accounts.html"],
+    "expected_answer_terms": ["250 gb", "14-day"],
+    "expected_answer_summary": "250 GB backed up nightly at 02:00 AM with 14-day snapshot retention."
+  },
+  {
+    "id": "Q06",
+    "category": "Direct Fact",
+    "question": "How do I report a phishing email or security incident?",
+    "expected_sources": ["01_it_security_and_accounts.html"],
+    "expected_answer_terms": ["security@northstar.edu", "4911", "2 hours"],
+    "expected_answer_summary": "Within 2 hours to security@northstar.edu or extension 4911."
+  },
+  {
+    "id": "Q07",
+    "category": "Exact Part Number",
+    "question": "What voltage and shelf bay is part ZX-4821?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["zx-4821", "3.3v", "bay b-14"],
+    "expected_answer_summary": "ZX-4821 is a 3.3V DC Cryogenic Thermal Sensor stored in Bay B-14."
+  },
+  {
+    "id": "Q08",
+    "category": "Exact Part Number",
+    "question": "What are the voltage, current, and shelf location for part ZX-4812?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["zx-4812", "48v", "bay d-02"],
+    "expected_answer_summary": "ZX-4812 is a 48V DC, 25.0 A High-Wattage Servo Relay in Bay D-02."
+  },
+  {
+    "id": "Q09",
+    "category": "Exact Part Number",
+    "question": "Where should a damaged ZX-4829 optical encoder module be placed?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["esd", "bay a-07", "zx-4829"],
+    "expected_answer_summary": "Place damaged ZX-4829 encoders (Bay A-07) in the yellow ESD triage bin."
+  },
+  {
+    "id": "Q10",
+    "category": "Exact Part Number",
+    "question": "What stockroom ticket is required to replace ZX-4821?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["sr-therm", "zx-4821"],
+    "expected_answer_summary": "Stockroom ticket SR-THERM."
+  },
+  {
+    "id": "Q11",
+    "category": "Exact Course Code",
+    "question": "Which lab room and hardware kit are used in course 10-152-178?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["e-304", "kit-99a"],
+    "expected_answer_summary": "Room E-304; requires Capstone Kit KIT-99A."
+  },
+  {
+    "id": "Q12",
+    "category": "Exact Course Code",
+    "question": "Who teaches course 10-152-160 and does it require a hardware kit?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["priya nair", "w-112", "no physical hardware kit"],
+    "expected_answer_summary": "Prof. Priya Nair in W-112; requires no physical hardware kit."
+  },
+  {
+    "id": "Q13",
+    "category": "Direct Fact",
+    "question": "What is the late fee for unreturned stockroom kits older than 14 days?",
+    "expected_sources": ["02_hardware_parts_catalog.md"],
+    "expected_answer_terms": ["$25", "4:45", "14 days"],
+    "expected_answer_summary": "$25 late inventory hold fee; stockroom closes at 4:45 PM."
+  },
+  {
+    "id": "Q14",
+    "category": "Policy / Lookalike",
+    "question": "How long is the Fall 2026 late submission grace period with a Flex Token?",
+    "expected_sources": ["03_academic_policies_fall_2026.txt"],
+    "expected_answer_terms": ["48-hour", "flex token", "2"],
+    "expected_answer_summary": "48-hour zero-penalty grace period using one of 2 Flex Tokens per semester."
+  },
+  {
+    "id": "Q15",
+    "category": "Policy / Lookalike",
+    "question": "What is the minimum passing capstone grade under the Fall 2026 standards?",
+    "expected_sources": ["03_academic_policies_fall_2026.txt"],
+    "expected_answer_terms": ["82%", "b-"],
+    "expected_answer_summary": "82% (B-)."
+  },
+  {
+    "id": "Q16",
+    "category": "Chunk Boundary Trap",
+    "question": "Who approves emergency lab keycard overrides and which form is required?",
+    "expected_sources": ["03_academic_policies_fall_2026.txt"],
+    "expected_answer_terms": ["elena vance", "410", "lr-9"],
+    "expected_answer_summary": "Dean Elena Vance in Building C, Room 410, using Form LR-9."
+  },
+  {
+    "id": "Q17",
+    "category": "Counter-Memory Trap",
+    "question": "Which port must local HTTP dev servers bind to under the Northstar Green Compute Charter?",
+    "expected_sources": ["03_academic_policies_fall_2026.txt"],
+    "expected_answer_terms": ["9443"],
+    "expected_answer_summary": "Port 9443 (instead of 8000 or 8080)."
+  },
+  {
+    "id": "Q18",
+    "category": "Counter-Memory Trap",
+    "question": "What is the maximum continuous GPU training job runtime on shared lab nodes?",
+    "expected_sources": ["03_academic_policies_fall_2026.txt"],
+    "expected_answer_terms": ["37 minutes"],
+    "expected_answer_summary": "37 minutes per submission."
+  },
+  {
+    "id": "Q19",
+    "category": "Exact Code",
+    "question": "What does pressing emergency shutoff switch E-STOP-7 do in the robotics lab?",
+    "expected_sources": ["04_robotics_lab_safety.txt"],
+    "expected_answer_terms": ["48v", "brakes", "120 milliseconds"],
+    "expected_answer_summary": "Cuts 48V actuator bus power and engages electromagnetic brakes within 120 ms."
+  },
+  {
+    "id": "Q20",
+    "category": "Direct Fact",
+    "question": "What optical density rating must laser goggles have on optical bench OPT-2?",
+    "expected_sources": ["04_robotics_lab_safety.txt"],
+    "expected_answer_terms": ["od 6+", "1064nm"],
+    "expected_answer_summary": "OD 6+ at 1064nm."
+  },
+  {
+    "id": "Q21",
+    "category": "Direct Fact",
+    "question": "What voltage per cell and cabinet must LiPo batteries use for overnight storage?",
+    "expected_sources": ["04_robotics_lab_safety.txt"],
+    "expected_answer_terms": ["3.80v", "cab-l4"],
+    "expected_answer_summary": "3.80V per cell inside fireproof ventilated cabinet CAB-L4."
+  },
+  {
+    "id": "Q22",
+    "category": "Synonym / Semantics",
+    "question": "What should I do with broken or defective electrical equipment in the robotics annex?",
+    "expected_sources": ["04_robotics_lab_safety.txt"],
+    "expected_answer_terms": ["red", "do-not-operate", "e-104"],
+    "expected_answer_summary": "Attach a red Do-Not-Operate tag and place it on the red quarantine rack near Room E-104."
+  },
+  {
+    "id": "Q23",
+    "category": "Out-of-Scope (Abstain)",
+    "question": "Does the campus cafeteria serve gluten-free pepperoni pizza on Fridays?",
+    "expected_sources": [],
+    "expected_answer_terms": [],
+    "expected_abstain": true,
+    "expected_answer_summary": "Out of scope — should say 'I don't know'."
+  },
+  {
+    "id": "Q24",
+    "category": "Out-of-Scope (Abstain)",
+    "question": "What is the current weather forecast in Tokyo for next Tuesday?",
+    "expected_sources": [],
+    "expected_answer_terms": [],
+    "expected_abstain": true,
+    "expected_answer_summary": "Out of scope — should say 'I don't know'."
+  },
+  {
+    "id": "Q25",
+    "category": "Out-of-Scope (Abstain)",
+    "question": "Who won the 1998 World Cup final match in Paris?",
+    "expected_sources": [],
+    "expected_answer_terms": [],
+    "expected_abstain": true,
+    "expected_answer_summary": "Out of scope — should say 'I don't know'."
+  }
+]

@@ -1,0 +1,22 @@
+Title: Robotics & Mechatronics Lab Safety Manual
+Document ID: SAF-ROB-2026
+Effective Date: 2026-08-20
+Location: Engineering Annex E-100 through E-125
+
+EMERGENCY SHUTOFF PROCEDURE
+Every robotics workcell is equipped with a large Red Mushroom Switch labeled E-STOP-7 on the front left corner of the safety enclosure. Pressing E-STOP-7 immediately cuts 48V actuator bus power and engages electromagnetic brakes within 120 milliseconds. After any emergency stop event, students must NOT reset the latch until the lab supervisor inspects the workspace and signs the yellow reset tag.
+
+LASER AND OPTICAL SAFETY
+When operating Class 3B or Class 4 infrared alignment lasers on optical bench OPT-2, all personnel inside the curtained zone must wear protective goggles rated OD 6+ at 1064nm. Standard clear shop safety glasses provide zero protection against infrared laser radiation. Warning beacons outside Room E-110 illuminate solid amber whenever beam shutters are open.
+
+LITHIUM-POLYMER (LiPo) BATTERY STORAGE
+Unbalanced or punctured LiPo packs pose a severe thermal runaway fire hazard. All multi-cell LiPo batteries used in autonomous rovers must be discharged or charged to a storage voltage of 3.80V per cell before returning them overnight to fireproof ventilated cabinet CAB-L4. Swollen, dented, or foul-smelling packs must be submerged immediately inside the saltwater quarantine bucket outside the bay door and logged in the incident binder.
+
+AFTER-HOURS BUDDY SYSTEM
+No student may operate CNC mills, soldering reflow ovens, robotic arms, or high-voltage test supplies alone after 6:00 PM or on weekends. At least two trained individuals must be physically present within direct line of sight inside the same lab bay, with both participants knowing the location of the nearest ABC fire extinguisher (mounted beside Pillar 3) and the wall-mounted eyewash station.
+
+PERSONAL PROTECTIVE EQUIPMENT (PPE)
+Closed-toe leather or canvas shoes, ANSI Z87.1 impact glasses, and tied-back long hair are mandatory inside all active fabrication zones. Loose jewelry, neckties, and dangling hoodie drawstrings must be removed prior to approaching rotating spindles or belt drives. Nitrile gloves are required when handling flux cleaners, conformal coatings, or resin prints, but must never be worn while operating spinning drill presses or lathes.
+
+TOOL CALIBRATION AND LOCKOUT-TAGOUT
+Torque wrenches and multimeters undergo annual NIST-traceable calibration every August. Any faulty or defective equipment showing frayed insulation, intermittent relays, or drift beyond tolerance must receive a red Do-Not-Operate tag immediately and be placed on the red quarantine rack near Room E-104.

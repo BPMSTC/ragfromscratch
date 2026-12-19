@@ -1,0 +1,16 @@
+Title: Academic Policies and Grading Standards (Fall 2025 — OUTDATED)
+Document ID: POL-ACAD-2025
+Effective Date: 2025-09-01
+Version: Fall 2025 (SUPERSEDED / OUTDATED)
+
+LATE SUBMISSION POLICY (FALL 2025)
+During the Fall 2025 academic year, coursework carries a 24-hour late submission grace period with a 10% grade deduction applied automatically. Flex Tokens are not offered under this policy. After 24 hours, late submissions receive a score of zero unless accompanied by an approved medical excuse.
+
+CAPSTONE GRADING STANDARDS (FALL 2025)
+To pass the senior capstone course and qualify for graduation, students must earn a minimum passing capstone grade of 75% (C). Capstone evaluations consist of 50% technical prototype, 30% written paper, and 20% presentation slides.
+
+STANDARD LAB ACCESS HOURS (FALL 2025)
+Standard student badge access operates from 8:00 AM until 9:00 PM on weekdays. Extended overnight lab access requests must be emailed directly to the facilities desk at least 72 hours in advance.
+
+LOCAL DEVELOPMENT SERVERS (FALL 2025)
+Students may run local HTTP development servers on standard port 8000 or port 8080 during scheduled lab hours. Shared GPU jobs are limited to 120 minutes per submission.

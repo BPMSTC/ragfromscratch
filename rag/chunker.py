@@ -1,290 +1,213 @@
-"""
-Text Chunking Module
-====================
+"""Step 2: Chunking (Cut the Text Into Index Cards).
 
-This module splits documents into smaller pieces called "chunks".
-Chunking is a critical step in RAG because:
+Two transparent strategies implemented from scratch:
+  1. `fixed_chars`: Cuts blindly every `chunk_size` characters with `chunk_overlap`.
+     Easy to write, BUT frequently slices key sentences right in half!
+  2. `paragraph`: Splits along paragraph (and sentence) boundaries so ideas stay whole,
+     while carrying trailing overlap across chunk boundaries.
 
-1. **Context Window Limits**: LLMs can only process a limited amount of text
-   at once (e.g., 4K-128K tokens). We need chunks that fit.
-
-2. **Relevance**: Smaller chunks are more likely to be highly relevant to
-   a specific question. A whole book might contain the answer, but a 
-   specific paragraph is much more useful.
-
-3. **Efficiency**: Searching smaller chunks is faster and more precise.
-
-Chunking Strategies:
--------------------
-- **Fixed size**: Split every N characters (simple but may cut mid-sentence)
-- **Sentence-based**: Split on sentence boundaries
-- **Paragraph-based**: Split on paragraph breaks
-- **Semantic**: Use AI to find natural break points
-
-This module uses fixed-size chunking with overlap, which is:
-- Simple to understand and implement
-- Works well for most use cases
-- The overlap helps maintain context across chunk boundaries
-
-Educational Note:
-----------------
-The "overlap" parameter is important! Without overlap, if a key piece of
-information spans a chunk boundary, it might be split and neither chunk
-would contain the complete information. Overlap creates redundancy that
-helps ensure important context isn't lost.
+Every chunk records its exact `(start_char, end_char)` offsets inside the document
+text so the Web UI can draw color-coded chunk boundaries and overlap zones directly
+on top of the document.
 """
 
-from dataclasses import dataclass
-from typing import List, Optional
+from __future__ import annotations
+
+import re
+from typing import List, Dict, Any, Tuple
 
 
-@dataclass
-class Chunk:
-    """
-    A piece of text from a larger document.
-    
-    Attributes:
-        text: The actual text content of this chunk
-        source: The original document this came from
-        chunk_index: Position of this chunk in the document (0-indexed)
-        start_char: Character position where this chunk starts in original
-        end_char: Character position where this chunk ends in original
-        metadata: Optional additional information
-    """
-    text: str
-    source: str
-    chunk_index: int
-    start_char: int
-    end_char: int
-    metadata: Optional[dict] = None
-    
-    def __len__(self) -> int:
-        """Return the length of the chunk text."""
-        return len(self.text)
-    
-    def to_dict(self) -> dict:
-        """Convert chunk to dictionary for storage."""
-        return {
-            "text": self.text,
-            "source": self.source,
-            "chunk_index": self.chunk_index,
-            "start_char": self.start_char,
-            "end_char": self.end_char,
-            "metadata": self.metadata or {}
-        }
+def _approx_tokens(text: str) -> int:
+    """Rough educational token estimate (~4 characters per token in English)."""
+    return max(1, round(len(text) / 4))
 
 
-def chunk_text(
-    text: str,
-    source: str = "unknown",
-    chunk_size: int = 500,
-    chunk_overlap: int = 50,
-    metadata: Optional[dict] = None
-) -> List[Chunk]:
-    """
-    Split text into overlapping chunks of approximately equal size.
-    
-    How it works:
-    1. Start at the beginning of the text
-    2. Take `chunk_size` characters
-    3. Move forward by `chunk_size - chunk_overlap` characters
-    4. Repeat until we reach the end
-    
-    Visual example (chunk_size=10, overlap=3):
-    
-    Text: "Hello world, this is a test document"
-    
-    Chunk 0: "Hello worl" (chars 0-10)
-    Chunk 1: "orld, this" (chars 7-17)  ← overlaps with "orl" from chunk 0
-    Chunk 2: "this is a " (chars 14-24) ← overlaps with "this" from chunk 1
-    ...and so on
-    
-    Args:
-        text: The full text to chunk
-        source: Name/path of the source document
-        chunk_size: Target size of each chunk in characters (default: 500)
-        chunk_overlap: How many characters to overlap between chunks (default: 50)
-        metadata: Optional metadata to attach to each chunk
-        
-    Returns:
-        List of Chunk objects
-        
-    Raises:
-        ValueError: If chunk_overlap >= chunk_size
-    """
-    # Validate parameters
-    if chunk_overlap >= chunk_size:
-        raise ValueError(
-            f"chunk_overlap ({chunk_overlap}) must be less than "
-            f"chunk_size ({chunk_size})"
-        )
-    
-    if not text or not text.strip():
-        return []
-    
-    chunks = []
+def _chunk_fixed_chars(text: str, chunk_size: int, chunk_overlap: int) -> List[Tuple[int, int, str]]:
+    """Slice blindly every `chunk_size` characters with `chunk_overlap` overlap."""
+    size = max(50, int(chunk_size))
+    overlap = max(0, min(int(chunk_overlap), size - 10))
+    step = size - overlap
+
+    spans: List[Tuple[int, int, str]] = []
     start = 0
-    chunk_index = 0
-    
-    # Calculate step size (how far to move forward each iteration)
-    step = chunk_size - chunk_overlap
-    
-    while start < len(text):
-        # Calculate end position for this chunk
-        end = min(start + chunk_size, len(text))
-        
-        # Extract the chunk text
-        chunk_text = text[start:end]
-        
-        # Only create chunk if it has meaningful content
-        if chunk_text.strip():
-            chunk = Chunk(
-                text=chunk_text,
-                source=source,
-                chunk_index=chunk_index,
-                start_char=start,
-                end_char=end,
-                metadata=metadata
-            )
-            chunks.append(chunk)
-            chunk_index += 1
-        
-        # Move to next position
-        start += step
-        
-        # Safety check: if we're at the end, break
-        if end >= len(text):
+    length = len(text)
+
+    while start < length:
+        end = min(length, start + size)
+        piece = text[start:end]
+        if piece.strip():
+            spans.append((start, end, piece))
+        if end >= length:
             break
-    
-    return chunks
+        start += step
+
+    return spans
 
 
-def chunk_text_by_sentences(
-    text: str,
-    source: str = "unknown",
-    max_chunk_size: int = 500,
-    metadata: Optional[dict] = None
-) -> List[Chunk]:
-    """
-    Split text into chunks at sentence boundaries.
-    
-    This is a smarter chunking strategy that tries to keep sentences intact.
-    Chunks may vary in size but won't exceed max_chunk_size.
-    
-    How it works:
-    1. Split text into sentences (by . ! ?)
-    2. Add sentences to current chunk until it would exceed max_chunk_size
-    3. Start a new chunk with the next sentence
-    
-    Educational Note:
-    ----------------
-    Sentence-based chunking often produces better results because:
-    - Each chunk contains complete thoughts
-    - Embedding models can better understand complete sentences
-    - Retrieved chunks are more readable
-    
-    The trade-off is that chunk sizes are less uniform.
-    
-    Args:
-        text: The full text to chunk
-        source: Name/path of the source document
-        max_chunk_size: Maximum size of each chunk (default: 500)
-        metadata: Optional metadata to attach to each chunk
-        
-    Returns:
-        List of Chunk objects
-    """
-    import re
-    
-    if not text or not text.strip():
+def _split_paragraphs_with_offsets(text: str) -> List[Tuple[int, int, str]]:
+    """Find non-empty paragraphs along with their exact character offsets."""
+    units: List[Tuple[int, int, str]] = []
+    cursor = 0
+    for match in re.finditer(r"\n\s*\n+", text):
+        seg_end = match.start()
+        if text[cursor:seg_end].strip():
+            units.append((cursor, seg_end, text[cursor:seg_end]))
+        cursor = match.end()
+    if cursor < len(text) and text[cursor:].strip():
+        units.append((cursor, len(text), text[cursor:]))
+    return units
+
+
+def _split_sentences_with_offsets(text: str, base_offset: int) -> List[Tuple[int, int, str]]:
+    """Split a long paragraph into sentence spans with original character offsets."""
+    sentences: List[Tuple[int, int, str]] = []
+    cursor = 0
+    for match in re.finditer(r"(?<=[.!?])\s+", text):
+        end = match.start()
+        if text[cursor:end].strip():
+            sentences.append((base_offset + cursor, base_offset + end, text[cursor:end]))
+        cursor = match.end()
+    if cursor < len(text) and text[cursor:].strip():
+        sentences.append((base_offset + cursor, base_offset + len(text), text[cursor:]))
+    return sentences
+
+
+def _chunk_paragraph(text: str, chunk_size: int, chunk_overlap: int) -> List[Tuple[int, int, str]]:
+    """Group paragraphs (or sentences if a paragraph is oversized) up to `chunk_size`."""
+    size = max(80, int(chunk_size))
+    overlap = max(0, min(int(chunk_overlap), size - 20))
+
+    raw_units = _split_paragraphs_with_offsets(text)
+    if not raw_units:
         return []
-    
-    # Simple sentence splitting (handles . ! ? followed by space or end)
-    # This is simplified - production systems might use NLP libraries
-    sentence_pattern = r'(?<=[.!?])\s+'
-    sentences = re.split(sentence_pattern, text)
-    
-    chunks = []
-    current_chunk_text = ""
-    current_start = 0
-    chunk_index = 0
-    char_position = 0
-    
-    for sentence in sentences:
-        sentence = sentence.strip()
-        if not sentence:
-            continue
-            
-        # Check if adding this sentence would exceed the limit
-        test_chunk = current_chunk_text + (" " if current_chunk_text else "") + sentence
-        
-        if len(test_chunk) > max_chunk_size and current_chunk_text:
-            # Save current chunk and start a new one
-            chunk = Chunk(
-                text=current_chunk_text,
-                source=source,
-                chunk_index=chunk_index,
-                start_char=current_start,
-                end_char=current_start + len(current_chunk_text),
-                metadata=metadata
-            )
-            chunks.append(chunk)
-            chunk_index += 1
-            
-            # Start new chunk with this sentence
-            current_start = char_position
-            current_chunk_text = sentence
+
+    # Break any paragraph longer than `size` into sentences so it stays cleanly bounded.
+    units: List[Tuple[int, int, str]] = []
+    for u_start, u_end, u_text in raw_units:
+        if len(u_text) <= size:
+            units.append((u_start, u_end, u_text))
         else:
-            # Add sentence to current chunk
-            if current_chunk_text:
-                current_chunk_text += " " + sentence
+            sents = _split_sentences_with_offsets(u_text, u_start)
+            for s_start, s_end, s_text in sents:
+                if len(s_text) <= size:
+                    units.append((s_start, s_end, s_text))
+                else:
+                    # Extreme fallback for giant unbroken strings (e.g., minified HTML)
+                    for sub_start, sub_end, sub_text in _chunk_fixed_chars(s_text, size, overlap):
+                        units.append((s_start + sub_start, s_start + sub_end, sub_text))
+
+    spans: List[Tuple[int, int, str]] = []
+    group: List[Tuple[int, int, str]] = []
+
+    for unit in units:
+        u_start, u_end, _ = unit
+        if group and (u_end - group[0][0]) > size:
+            c_start = group[0][0]
+            c_end = group[-1][1]
+            spans.append((c_start, c_end, text[c_start:c_end]))
+
+            # Keep trailing units whose combined span stays within `overlap`
+            carry: List[Tuple[int, int, str]] = []
+            if overlap > 0:
+                for prev in reversed(group):
+                    if (c_end - prev[0]) <= overlap:
+                        carry.insert(0, prev)
+                    else:
+                        break
+            group = carry
+
+        group.append(unit)
+
+    if group:
+        c_start = group[0][0]
+        c_end = group[-1][1]
+        spans.append((c_start, c_end, text[c_start:c_end]))
+
+    return spans
+
+
+def chunk_document(
+    doc: Dict[str, Any],
+    strategy: str = "paragraph",
+    chunk_size: int = 480,
+    chunk_overlap: int = 80,
+) -> List[Dict[str, Any]]:
+    """Chunk a loaded document dict and attach metadata + exact character spans."""
+    text = doc["text"]
+    metadata_base = dict(doc["metadata"])
+    strat = strategy.lower().strip()
+    if strat not in {"fixed_chars", "paragraph"}:
+        strat = "paragraph"
+
+    if strat == "fixed_chars":
+        raw_spans = _chunk_fixed_chars(text, chunk_size, chunk_overlap)
+    else:
+        raw_spans = _chunk_paragraph(text, chunk_size, chunk_overlap)
+
+    stem = doc["filename"].rsplit(".", 1)[0]
+    chunks: List[Dict[str, Any]] = []
+    for idx, (start_char, end_char, chunk_text) in enumerate(raw_spans):
+        prev_overlap_end = start_char
+        if idx > 0 and raw_spans[idx - 1][1] > start_char:
+            prev_overlap_end = min(end_char, raw_spans[idx - 1][1])
+
+        next_overlap_chars = 0
+        if idx + 1 < len(raw_spans) and raw_spans[idx + 1][0] < end_char:
+            next_overlap_chars = max(0, end_char - raw_spans[idx + 1][0])
+
+        cut_mid_word = bool(
+            strat == "fixed_chars"
+            and end_char < len(text)
+            and end_char > 0
+            and text[end_char - 1].isalnum()
+            and text[end_char].isalnum()
+        )
+
+        # Diagnose boundary health at the END of this chunk
+        if end_char >= len(text):
+            cut_mid_sentence = False
+            boundary_status = "end_of_doc"
+        elif cut_mid_word:
+            cut_mid_sentence = True
+            boundary_status = "mid_word"
+        else:
+            trailing = text[max(0, end_char - 3) : end_char].rstrip()
+            upcoming = text[end_char : min(len(text), end_char + 6)]
+            is_para_break = "\n\n" in (text[max(0, end_char - 2) : end_char] + upcoming[:4])
+            is_sent_end = bool(trailing) and trailing[-1] in ".!?:)"
+            if strat == "paragraph" and is_para_break:
+                cut_mid_sentence = False
+                boundary_status = "paragraph"
+            elif is_sent_end:
+                cut_mid_sentence = False
+                boundary_status = "sentence"
             else:
-                current_chunk_text = sentence
-        
-        char_position += len(sentence) + 1  # +1 for space
-    
-    # Don't forget the last chunk!
-    if current_chunk_text.strip():
-        chunk = Chunk(
-            text=current_chunk_text,
-            source=source,
-            chunk_index=chunk_index,
-            start_char=current_start,
-            end_char=current_start + len(current_chunk_text),
-            metadata=metadata
+                cut_mid_sentence = True
+                boundary_status = "mid_sentence"
+
+        chunks.append(
+            {
+                "chunk_id": f"{stem}::chunk_{idx:03d}",
+                "doc_index": idx,
+                "source": doc["filename"],
+                "text": chunk_text.strip(),
+                "raw_slice": chunk_text,
+                "start_char": start_char,
+                "end_char": end_char,
+                "overlap_from_prev_chars": max(0, prev_overlap_end - start_char),
+                "overlap_to_next_chars": next_overlap_chars,
+                "cut_mid_word": cut_mid_word,
+                "cut_mid_sentence": cut_mid_sentence,
+                "boundary_status": boundary_status,
+                "metadata": {
+                    **metadata_base,
+                    "chunk_index": idx,
+                    "strategy": strat,
+                    "chunk_size_setting": int(chunk_size),
+                    "chunk_overlap_setting": int(chunk_overlap),
+                    "char_count": len(chunk_text.strip()),
+                    "approx_tokens": _approx_tokens(chunk_text.strip()),
+                },
+            }
         )
-        chunks.append(chunk)
-    
     return chunks
-
-
-def visualize_chunks(chunks: List[Chunk], max_display_length: int = 100) -> str:
-    """
-    Create a visual representation of chunks for educational display.
-    
-    Args:
-        chunks: List of chunks to visualize
-        max_display_length: Maximum characters to show per chunk
-        
-    Returns:
-        Formatted string showing chunk information
-    """
-    lines = [f"Total chunks: {len(chunks)}\n"]
-    
-    for chunk in chunks:
-        # Truncate long chunks for display
-        display_text = chunk.text[:max_display_length]
-        if len(chunk.text) > max_display_length:
-            display_text += "..."
-        
-        # Replace newlines for cleaner display
-        display_text = display_text.replace('\n', ' ')
-        
-        lines.append(
-            f"[Chunk {chunk.chunk_index}] "
-            f"(chars {chunk.start_char}-{chunk.end_char}, "
-            f"len={len(chunk.text)})\n"
-            f'  "{display_text}"\n'
-        )
-    
-    return "\n".join(lines)

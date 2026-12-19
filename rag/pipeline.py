@@ -1,421 +1,493 @@
-"""
-RAG Pipeline Module
-===================
+"""End-to-End Two-Phase RAG Orchestrator (Steps 1 through 10).
 
-This module orchestrates the complete RAG (Retrieval-Augmented Generation) flow.
+Phase 1 (`ingest_library`):
+  Load & clean documents -> Chunk -> Embed -> Save plain-list vector catalog + file hashes
 
-The RAG Pipeline has two main phases:
-
-1. INGESTION PHASE (preparing your data):
-   Document → Chunks → Embeddings → Vector Store
-   
-2. QUERY PHASE (answering questions):
-   Question → Embed Question → Search Vector Store → 
-   Build Prompt with Context → Generate Answer
-
-This module ties together all the other components (document loader, chunker,
-embeddings, vector store) into a cohesive pipeline with educational logging.
-
-Educational Design:
-------------------
-The pipeline is designed to be "transparent" - you can see exactly what
-happens at each step. This is crucial for understanding how RAG works
-and for debugging issues in production systems.
+Phase 2 (`answer_question`):
+  Embed question -> Vector search + BM25 search -> Hybrid merge (RRF) -> Rerank ->
+  "I Don't Know" threshold exit -> Assemble exact prompt -> Generate answer with citations
 """
 
-from typing import List, Optional, Dict, Any, Callable
-from dataclasses import dataclass, field
-import openai
+from __future__ import annotations
 
-from .document_loader import Document, load_document_from_bytes
-from .chunker import Chunk, chunk_text
-from .embeddings import EmbeddingClient, EmbeddingResult
-from .vector_store import VectorStore, SearchResult
+import re
+import time
+from typing import Dict, Any, List, Optional
 
-
-@dataclass
-class IngestionResult:
-    """
-    Results from ingesting a document.
-    
-    Contains intermediate results for educational display.
-    """
-    document: Document
-    chunks: List[Chunk]
-    embeddings: List[EmbeddingResult]
-    num_chunks_stored: int
-    
-    def summary(self) -> str:
-        """Get a summary of the ingestion."""
-        return (
-            f"Ingested: {self.document.source}\n"
-            f"  - Original size: {len(self.document.content):,} characters\n"
-            f"  - Created {len(self.chunks)} chunks\n"
-            f"  - Generated {len(self.embeddings)} embeddings\n"
-            f"  - Stored {self.num_chunks_stored} chunks in vector store"
-        )
+from rag.bm25 import BM25Index
+from rag.chunker import chunk_document
+from rag.cleaner import load_document, list_library_files
+from rag.config import RAGConfig, VECTOR_STORE_PATH
+from rag.hybrid import reciprocal_rank_fusion
+from rag.prompt_builder import build_prompt
+from rag.providers import embed_texts, generate_text
+from rag.reranker import rerank_candidates
+from rag.vector_store import VectorStore
 
 
-@dataclass
-class QueryResult:
-    """
-    Results from a RAG query.
-    
-    Contains all intermediate steps for educational display.
-    """
-    question: str
-    question_embedding: EmbeddingResult
-    retrieved_chunks: List[SearchResult]
-    prompt: str
-    answer: str
-    model_used: str
-    
-    def summary(self) -> str:
-        """Get a summary of the query process."""
-        return (
-            f"Question: {self.question}\n"
-            f"Retrieved {len(self.retrieved_chunks)} relevant chunks\n"
-            f"Generated answer using {self.model_used}"
-        )
+def ingest_library(
+    config: RAGConfig,
+    *,
+    clean_enabled: bool = True,
+    strategy: str = "paragraph",
+    chunk_size: int = 480,
+    chunk_overlap: int = 80,
+    include_optional_outdated: Optional[bool] = None,
+    store_path=VECTOR_STORE_PATH,
+) -> Dict[str, Any]:
+    """Run Phase 1: prepare the library catalog ahead of query time."""
+    t0 = time.perf_counter()
+    files = list_library_files(include_optional_outdated=include_optional_outdated)
 
+    loaded_docs = []
+    all_chunks: List[Dict[str, Any]] = []
+    file_snapshot: Dict[str, Dict[str, Any]] = {}
 
-@dataclass
-class RAGPipelineConfig:
-    """
-    Configuration for the RAG pipeline.
-    
-    All parameters can be adjusted to experiment with different settings.
-    """
-    # LM Studio connection
-    lm_studio_url: str = "http://localhost:1234/v1"
-    embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
-    chat_model: str = "local-model"
-    
-    # Chunking settings
-    chunk_size: int = 500
-    chunk_overlap: int = 50
-    
-    # Retrieval settings
-    top_k: int = 3  # Number of chunks to retrieve
-    
-    # Generation settings
-    max_tokens: int = 1024
-    temperature: float = 0.7
-    
-    # Prompt template
-    system_prompt: str = """You are a helpful assistant that answers questions based on the provided context.
-Use ONLY the information from the context to answer. If the context doesn't contain enough information, say so.
-Be concise but thorough."""
-
-    user_prompt_template: str = """Context:
-{context}
-
-Question: {question}
-
-Please answer the question based on the context provided above."""
-
-
-class RAGPipeline:
-    """
-    The main RAG pipeline that orchestrates all components.
-    
-    This class provides a high-level interface for:
-    1. Ingesting documents (with educational intermediate results)
-    2. Answering questions (with full transparency into each step)
-    
-    Example:
-        pipeline = RAGPipeline()
-        
-        # Ingest a document
-        result = pipeline.ingest_document(file_bytes, "document.pdf")
-        print(result.summary())
-        
-        # Ask a question
-        answer = pipeline.query("What is the main topic?")
-        print(answer.answer)
-    """
-    
-    def __init__(
-        self, 
-        config: Optional[RAGPipelineConfig] = None,
-        progress_callback: Optional[Callable[[str, float], None]] = None
-    ):
-        """
-        Initialize the RAG pipeline.
-        
-        Args:
-            config: Pipeline configuration (uses defaults if not provided)
-            progress_callback: Optional function called with (step_name, progress)
-        """
-        self.config = config or RAGPipelineConfig()
-        self.progress_callback = progress_callback
-        
-        # Initialize components
-        self.embedding_client = EmbeddingClient(
-            base_url=self.config.lm_studio_url,
-            model=self.config.embedding_model
-        )
-        
-        self.vector_store = VectorStore()
-        
-        # LLM client for generation
-        self.llm_client = openai.OpenAI(
-            base_url=self.config.lm_studio_url,
-            api_key="lm-studio"
-        )
-    
-    def _report_progress(self, step: str, progress: float):
-        """Report progress if callback is set."""
-        if self.progress_callback:
-            self.progress_callback(step, progress)
-    
-    def test_connection(self) -> Dict[str, bool]:
-        """
-        Test connections to LM Studio.
-        
-        Returns:
-            Dictionary with connection status for each component
-        """
-        results = {"embeddings": False, "llm": False}
-        
-        # Test embedding connection
-        try:
-            self.embedding_client.get_embedding("test")
-            results["embeddings"] = True
-        except Exception:
-            pass
-        
-        # Test LLM connection
-        try:
-            self.llm_client.chat.completions.create(
-                model=self.config.chat_model,
-                messages=[{"role": "user", "content": "Hi"}],
-                max_tokens=5
-            )
-            results["llm"] = True
-        except Exception:
-            pass
-        
-        return results
-    
-    def ingest_document(
-        self,
-        file_bytes: bytes,
-        filename: str
-    ) -> IngestionResult:
-        """
-        Ingest a document into the RAG system.
-        
-        This is the INGESTION PHASE of RAG:
-        1. Load the document (extract text from PDF/TXT)
-        2. Split into chunks (manageable pieces)
-        3. Generate embeddings (convert to vectors)
-        4. Store in vector database (for later retrieval)
-        
-        Args:
-            file_bytes: Raw bytes of the uploaded file
-            filename: Name of the file (used to detect type)
-            
-        Returns:
-            IngestionResult with all intermediate steps
-        """
-        self._report_progress("Loading document", 0.1)
-        
-        # Step 1: Load document
-        document = load_document_from_bytes(file_bytes, filename)
-        
-        self._report_progress("Chunking text", 0.3)
-        
-        # Step 2: Chunk the document
-        chunks = chunk_text(
-            text=document.content,
-            source=document.source,
-            chunk_size=self.config.chunk_size,
-            chunk_overlap=self.config.chunk_overlap,
-            metadata=document.metadata
-        )
-        
-        self._report_progress("Generating embeddings", 0.5)
-        
-        # Step 3: Generate embeddings for each chunk
-        chunk_texts = [chunk.text for chunk in chunks]
-        embeddings = self.embedding_client.get_embeddings(chunk_texts)
-        
-        self._report_progress("Storing in vector database", 0.8)
-        
-        # Step 4: Store in vector database
-        num_stored = self.vector_store.add_documents(
-            texts=chunk_texts,
-            embeddings=[e.embedding for e in embeddings],
-            sources=[chunk.source for chunk in chunks],
-            chunk_indices=[chunk.chunk_index for chunk in chunks],
-            metadatas=[chunk.metadata for chunk in chunks]
-        )
-        
-        self._report_progress("Complete", 1.0)
-        
-        return IngestionResult(
-            document=document,
-            chunks=chunks,
-            embeddings=embeddings,
-            num_chunks_stored=num_stored
-        )
-    
-    def query(
-        self,
-        question: str,
-        include_context: bool = True
-    ) -> QueryResult:
-        """
-        Answer a question using RAG.
-        
-        This is the QUERY PHASE of RAG:
-        1. Embed the question (convert to vector)
-        2. Search vector store (find relevant chunks)
-        3. Build prompt (combine question with context)
-        4. Generate answer (using LLM)
-        
-        Args:
-            question: The user's question
-            include_context: Whether to use RAG (False = raw LLM)
-            
-        Returns:
-            QueryResult with all intermediate steps
-        """
-        self._report_progress("Embedding question", 0.2)
-        
-        # Step 1: Embed the question
-        question_embedding = self.embedding_client.get_embedding(question)
-        
-        # Step 2: Search for relevant chunks
-        retrieved_chunks = []
-        context = ""
-        
-        if include_context:
-            self._report_progress("Searching for relevant chunks", 0.4)
-            
-            retrieved_chunks = self.vector_store.search(
-                query_embedding=question_embedding.embedding,
-                k=self.config.top_k
-            )
-            
-            # Build context from retrieved chunks
-            context_parts = []
-            for i, result in enumerate(retrieved_chunks, 1):
-                context_parts.append(
-                    f"[Source: {result.source}, Chunk {result.chunk_index}]\n{result.text}"
-                )
-            context = "\n\n---\n\n".join(context_parts)
-        
-        self._report_progress("Building prompt", 0.6)
-        
-        # Step 3: Build the prompt
-        if include_context and context:
-            user_message = self.config.user_prompt_template.format(
-                context=context,
-                question=question
-            )
-        else:
-            user_message = question
-        
-        messages = [
-            {"role": "system", "content": self.config.system_prompt},
-            {"role": "user", "content": user_message}
-        ]
-        
-        # Full prompt for display
-        full_prompt = f"System: {self.config.system_prompt}\n\nUser: {user_message}"
-        
-        self._report_progress("Generating answer", 0.8)
-        
-        # Step 4: Generate answer with LLM
-        response = self.llm_client.chat.completions.create(
-            model=self.config.chat_model,
-            messages=messages,
-            max_tokens=self.config.max_tokens,
-            temperature=self.config.temperature
-        )
-        
-        answer = response.choices[0].message.content
-        
-        self._report_progress("Complete", 1.0)
-        
-        return QueryResult(
-            question=question,
-            question_embedding=question_embedding,
-            retrieved_chunks=retrieved_chunks,
-            prompt=full_prompt,
-            answer=answer,
-            model_used=response.model
-        )
-    
-    def compare_with_without_rag(self, question: str) -> Dict[str, QueryResult]:
-        """
-        Compare answers with and without RAG context.
-        
-        This is useful for demonstrating the value of RAG:
-        - Without RAG: LLM can only use its training data
-        - With RAG: LLM uses your specific documents
-        
-        Args:
-            question: The question to ask
-            
-        Returns:
-            Dictionary with "with_rag" and "without_rag" results
-        """
-        with_rag = self.query(question, include_context=True)
-        without_rag = self.query(question, include_context=False)
-        
-        return {
-            "with_rag": with_rag,
-            "without_rag": without_rag
+    for path in files:
+        doc = load_document(path, clean_enabled=clean_enabled)
+        loaded_docs.append(doc)
+        file_snapshot[path.name] = {
+            "file_hash": doc["metadata"]["file_hash"],
+            "mtime": doc["metadata"]["mtime"],
+            "title": doc["metadata"]["title"],
+            "effective_date": doc["metadata"]["effective_date"],
+            "is_outdated": doc["metadata"]["is_outdated"],
+            "raw_chars": doc["stats"]["raw_chars"],
+            "cleaned_chars": doc["stats"]["cleaned_chars"],
         }
-    
-    def get_stats(self) -> Dict[str, Any]:
-        """Get current statistics about the pipeline."""
-        return {
-            "vector_store": self.vector_store.get_stats(),
-            "sources": self.vector_store.list_sources(),
-            "config": {
-                "chunk_size": self.config.chunk_size,
-                "chunk_overlap": self.config.chunk_overlap,
-                "top_k": self.config.top_k
+        chunks = chunk_document(
+            doc,
+            strategy=strategy,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+        all_chunks.extend(chunks)
+
+    texts = [c["text"] for c in all_chunks]
+    embeddings, provider_used, embed_model = embed_texts(texts, config) if texts else ([], "demo", "none")
+
+    store = VectorStore(store_path)
+    store.build(
+        all_chunks,
+        embeddings,
+        provider=provider_used,
+        embed_model=embed_model,
+        file_snapshot=file_snapshot,
+        settings={
+            "clean_enabled": clean_enabled,
+            "strategy": strategy,
+            "chunk_size": chunk_size,
+            "chunk_overlap": chunk_overlap,
+        },
+    )
+    store.save()
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+    cut_mid_word_count = sum(1 for c in all_chunks if c.get("cut_mid_word"))
+
+    return {
+        "meta": store.meta,
+        "elapsed_ms": elapsed_ms,
+        "documents_processed": len(loaded_docs),
+        "chunks_created": len(all_chunks),
+        "cut_mid_word_count": cut_mid_word_count,
+        "coords_2d": store.coords_2d,
+    }
+
+
+def _extract_citations(answer: str, ordered_passages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Parse [S1], [S2], ... citation tags out of the model's answer."""
+    tags = sorted(set(int(m) for m in re.findall(r"\[S(\d+)\]", answer)))
+    citations: List[Dict[str, Any]] = []
+    for tag_num in tags:
+        if 1 <= tag_num <= len(ordered_passages):
+            p = ordered_passages[tag_num - 1]
+            citations.append(
+                {
+                    "tag": f"S{tag_num}",
+                    "chunk_id": p["chunk_id"],
+                    "source": p["source"],
+                    "effective_date": p.get("metadata", {}).get("effective_date", "unknown"),
+                    "is_outdated": bool(p.get("metadata", {}).get("is_outdated", False)),
+                    "preview": p["text"][:160].replace("\n", " "),
+                }
+            )
+    return citations
+
+
+def _detect_failure_warnings(
+    *,
+    question: str,
+    selected: List[Dict[str, Any]],
+    all_hybrid: List[Dict[str, Any]],
+    top_k: int,
+    threshold_check: Dict[str, Any],
+    bury_in_middle: bool,
+    buried_position: Optional[int],
+    store_settings: Dict[str, Any],
+    staleness: Dict[str, Any],
+    prompt_mode: str,
+    search_mode: str,
+) -> List[Dict[str, str]]:
+    """Surface transparent pedagogical warnings when students trigger known RAG traps."""
+    warnings: List[Dict[str, str]] = []
+    q_lower = question.lower()
+
+    if staleness.get("is_stale"):
+        warnings.append(
+            {
+                "type": "stale_index",
+                "title": "Stale Index Detected",
+                "detail": f"Library changed since last ingestion ({staleness['reason']}). Re-run Phase 1!",
             }
+        )
+
+    if any(p.get("metadata", {}).get("is_outdated") for p in selected):
+        warnings.append(
+            {
+                "type": "near_miss_outdated",
+                "title": "Outdated Lookalike Retrieved",
+                "detail": "The superseded Fall 2025 policy entered your context alongside or instead of Fall 2026!",
+            }
+        )
+
+    if not store_settings.get("clean_enabled", True):
+        warnings.append(
+            {
+                "type": "dirty_data",
+                "title": "Cleaning Is OFF (Garbage In, Garbage Out)",
+                "detail": "Raw HTML tags, nav menus, and print headers are polluting your chunks and similarity scores.",
+            }
+        )
+
+    if store_settings.get("strategy") == "fixed_chars" and store_settings.get("chunk_overlap", 0) == 0:
+        warnings.append(
+            {
+                "type": "chunk_slicing",
+                "title": "Fixed-Char Chunking With 0 Overlap",
+                "detail": "Key sentences can be sliced in half across chunk boundaries, causing retrieval misses.",
+            }
+        )
+
+    has_code = bool(re.search(r"\b[a-z]{2,}-\d+|\d{2}-\d{3}-\d{3}\b", q_lower))
+    if has_code and search_mode == "vector":
+        warnings.append(
+            {
+                "type": "exact_code_risk",
+                "title": "Vector-Only Search on Exact Code",
+                "detail": "Meaning embeddings blur similar part/course codes (like ZX-4821 vs ZX-4812). Try Hybrid Search!",
+            }
+        )
+
+    if bury_in_middle and buried_position is not None:
+        warnings.append(
+            {
+                "type": "lost_in_middle",
+                "title": f"Lost in the Middle (Best Chunk Placed #{buried_position} of {len(selected)})",
+                "detail": "LLMs pay most attention to the start and end of long prompts and often overlook the middle.",
+            }
+        )
+
+    if top_k >= 10:
+        warnings.append(
+            {
+                "type": "too_much_context",
+                "title": f"Large Context Window (Top-K = {top_k})",
+                "detail": "Stuffing extra chunks raises latency/cost and adds noise that can drown out the best answer.",
+            }
+        )
+
+    if len(all_hybrid) > top_k:
+        cutoff_neighbor = all_hybrid[top_k]
+        if cutoff_neighbor.get("bm25_score", 0) > 2.0 or cutoff_neighbor.get("vector_score", 0) > 0.45:
+            warnings.append(
+                {
+                    "type": "below_cutoff",
+                    "title": f"Near-Miss Just Below Top-{top_k} Cutoff",
+                    "detail": f"Chunk {cutoff_neighbor['chunk_id']} ranked #{top_k + 1} and was excluded from the prompt.",
+                }
+            )
+
+    if any(kw in q_lower for kw in ("all documents", "entire institute", "how many total", "count every", "every safety rule")):
+        warnings.append(
+            {
+                "type": "big_picture",
+                "title": "Big-Picture / Aggregation Question",
+                "detail": "Standard RAG only retrieves top-k chunks and cannot reliably count or summarize every document.",
+            }
+        )
+
+    if prompt_mode == "loose":
+        warnings.append(
+            {
+                "type": "hallucination_risk",
+                "title": "Loose Grounding Prompt",
+                "detail": "Without strict 'answer ONLY from passages' rules, the model may blend outside training memory.",
+            }
+        )
+
+    if not threshold_check["passed"] and not threshold_check["enabled"]:
+        warnings.append(
+            {
+                "type": "threshold_bypassed",
+                "title": "Low Confidence — 'I Don't Know' Exit Is OFF",
+                "detail": (
+                    f"Best vector match ({threshold_check['best_vector_score']:.2f}) is below "
+                    f"the recommended cutoff ({threshold_check['threshold']:.2f}), yet the system still forced a guess!"
+                ),
+            }
+        )
+
+    return warnings
+
+
+def retrieve_only(
+    question: str,
+    store: VectorStore,
+    config: RAGConfig,
+    *,
+    search_mode: str = "hybrid",
+    top_k: int = 4,
+    use_reranker: bool = True,
+    reranker_type: str = "feature",
+    candidate_pool: int = 18,
+) -> Dict[str, Any]:
+    """Run Steps 5, 6, and 7 (Vector, BM25, Hybrid RRF, and optional Rerank)."""
+    if not store.records:
+        raise ValueError("Vector store is empty. Run Phase 1 ingestion first.")
+
+    q_vecs, embed_provider, embed_model = embed_texts([question], config)
+    q_vec = q_vecs[0]
+    query_2d = store.project_point(q_vec)
+
+    pool_size = min(len(store.records), max(candidate_pool, top_k + 4))
+
+    # Step 5: Meaning-based vector search (plain linear scan)
+    vector_results = store.search(q_vec, top_k=pool_size)
+
+    # Step 6: Keyword BM25 search + Hybrid RRF merger
+    bm25_index = BM25Index(store.records)
+    bm25_results = bm25_index.search(question, top_k=pool_size)
+    hybrid_results = reciprocal_rank_fusion(
+        vector_results,
+        bm25_results,
+        k=60,
+        vector_weight=0.5,
+        top_k=pool_size,
+    )
+
+    # Select which retrieval lane feeds Step 7 / Step 8
+    mode = search_mode.lower().strip()
+    if mode == "vector":
+        base_candidates = vector_results
+    elif mode == "bm25":
+        base_candidates = bm25_results
+    else:
+        mode = "hybrid"
+        base_candidates = hybrid_results
+
+    # Step 7: Optional second-stage reranking
+    rerank_info: Dict[str, Any] = {"mode_used": "off", "comparison": []}
+    if use_reranker:
+        reranked = rerank_candidates(
+            question,
+            base_candidates,
+            reranker_type=reranker_type,
+            config=config,
+            top_k=top_k,
+        )
+        selected = reranked["results"]
+        rerank_info = {
+            "mode_used": reranked["mode_used"],
+            "comparison": reranked["comparison"],
         }
-    
-    def clear_documents(self):
-        """Clear all documents from the vector store."""
-        self.vector_store.clear()
-    
-    def update_config(
-        self,
-        chunk_size: Optional[int] = None,
-        chunk_overlap: Optional[int] = None,
-        top_k: Optional[int] = None,
-        temperature: Optional[float] = None,
-        lm_studio_url: Optional[str] = None
-    ):
-        """
-        Update pipeline configuration.
-        
-        Only provided values will be updated.
-        """
-        if chunk_size is not None:
-            self.config.chunk_size = chunk_size
-        if chunk_overlap is not None:
-            self.config.chunk_overlap = chunk_overlap
-        if top_k is not None:
-            self.config.top_k = top_k
-        if temperature is not None:
-            self.config.temperature = temperature
-        if lm_studio_url is not None:
-            self.config.lm_studio_url = lm_studio_url
-            # Reinitialize clients with new URL
-            self.embedding_client = EmbeddingClient(
-                base_url=lm_studio_url,
-                model=self.config.embedding_model
-            )
-            self.llm_client = openai.OpenAI(
-                base_url=lm_studio_url,
-                api_key="lm-studio"
-            )
+    else:
+        selected = base_candidates[:top_k]
+
+    best_vector_score = vector_results[0]["vector_score"] if vector_results else 0.0
+    best_bm25_score = bm25_results[0]["bm25_score"] if bm25_results else 0.0
+
+    # Strong exact identifier match check prevents false abstention on exact part numbers
+    has_strong_exact_match = any(
+        any(ch.isdigit() for ch in term) and len(term) >= 4
+        for term in (bm25_results[0].get("matched_terms", []) if bm25_results else [])
+    ) and best_bm25_score >= 3.5
+
+    return {
+        "embed_provider": embed_provider,
+        "embed_model": embed_model,
+        "query_vector_preview": [round(x, 4) for x in q_vec[:12]],
+        "query_vector_dim": len(q_vec),
+        "query_2d": query_2d,
+        "vector_results": vector_results[: max(8, top_k)],
+        "bm25_results": bm25_results[: max(8, top_k)],
+        "hybrid_results": hybrid_results[: max(8, top_k)],
+        "all_hybrid_count": len(hybrid_results),
+        "all_hybrid": hybrid_results,
+        "selected": selected,
+        "rerank": rerank_info,
+        "search_mode": mode,
+        "best_vector_score": round(best_vector_score, 4),
+        "best_bm25_score": round(best_bm25_score, 4),
+        "has_strong_exact_match": has_strong_exact_match,
+    }
+
+
+def answer_question(
+    question: str,
+    config: RAGConfig,
+    *,
+    store: Optional[VectorStore] = None,
+    search_mode: str = "hybrid",
+    top_k: int = 4,
+    use_reranker: bool = True,
+    reranker_type: str = "feature",
+    threshold_enabled: bool = True,
+    threshold: float = 0.35,
+    prompt_mode: str = "strict",
+    bury_in_middle: bool = False,
+    include_closed_book: bool = False,
+    skip_generation: bool = False,
+) -> Dict[str, Any]:
+    """Run full Phase 2 query pipeline (Steps 5 through 10)."""
+    t0 = time.perf_counter()
+    if store is None:
+        store = VectorStore()
+        if not store.load():
+            ingest_library(config)
+            store.load()
+
+    staleness = store.check_staleness()
+    retrieval = retrieve_only(
+        question,
+        store,
+        config,
+        search_mode=search_mode,
+        top_k=top_k,
+        use_reranker=use_reranker,
+        reranker_type=reranker_type,
+    )
+
+    best_vec = retrieval["best_vector_score"]
+    # Step 10: "I Don't Know" Confidence Exit
+    # Pass if best vector similarity clears threshold OR BM25 found a strong exact code match
+    passed_confidence = (best_vec >= threshold) or (
+        retrieval["search_mode"] in {"hybrid", "bm25"} and retrieval["has_strong_exact_match"]
+    )
+    should_abstain = threshold_enabled and (not passed_confidence)
+
+    threshold_check = {
+        "enabled": threshold_enabled,
+        "threshold": round(threshold, 3),
+        "best_vector_score": best_vec,
+        "best_bm25_score": retrieval["best_bm25_score"],
+        "has_strong_exact_match": retrieval["has_strong_exact_match"],
+        "passed": passed_confidence,
+        "abstained": should_abstain,
+    }
+
+    prompt_bundle = build_prompt(
+        question,
+        retrieval["selected"],
+        prompt_mode=prompt_mode,
+        bury_in_middle=bury_in_middle,
+    )
+
+    answer_text = ""
+    gen_provider = "none"
+    gen_model = "none"
+    citations: List[Dict[str, Any]] = []
+
+    if should_abstain:
+        answer_text = (
+            f"I couldn't find a reliable answer to that question in the indexed library. "
+            f"(Step 10 Safety Exit: best similarity score was {best_vec:.2f}, which is below "
+            f"the minimum confidence threshold of {threshold:.2f}. Toggle the threshold OFF "
+            f"to see what the model guesses without this guardrail!)"
+        )
+        gen_provider = "threshold-gate"
+        gen_model = "abstention-rule"
+    elif not skip_generation:
+        answer_text, gen_provider, gen_model = generate_text(
+            prompt_bundle["system_prompt"],
+            prompt_bundle["user_prompt"],
+            config,
+            passages=prompt_bundle["ordered_passages"],
+            question=question,
+            prompt_mode=prompt_mode,
+            bury_in_middle=bury_in_middle,
+        )
+        citations = _extract_citations(answer_text, prompt_bundle["ordered_passages"])
+
+    closed_book_answer = None
+    if include_closed_book and not skip_generation:
+        cb_prompt = build_prompt(question, [], prompt_mode="closed_book")
+        closed_book_answer, _cb_p, _cb_m = generate_text(
+            cb_prompt["system_prompt"],
+            cb_prompt["user_prompt"],
+            config,
+            passages=[],
+            question=question,
+            prompt_mode="closed_book",
+        )
+
+    warnings = _detect_failure_warnings(
+        question=question,
+        selected=prompt_bundle["ordered_passages"],
+        all_hybrid=retrieval["all_hybrid"],
+        top_k=top_k,
+        threshold_check=threshold_check,
+        bury_in_middle=bury_in_middle,
+        buried_position=prompt_bundle["buried_position"],
+        store_settings=store.meta.get("settings", {}),
+        staleness=staleness,
+        prompt_mode=prompt_mode,
+        search_mode=retrieval["search_mode"],
+    )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+    return {
+        "question": question,
+        "elapsed_ms": elapsed_ms,
+        "search_mode": retrieval["search_mode"],
+        "top_k": top_k,
+        "embed_provider": retrieval["embed_provider"],
+        "embed_model": retrieval["embed_model"],
+        "gen_provider": gen_provider,
+        "gen_model": gen_model,
+        "query_vector_preview": retrieval["query_vector_preview"],
+        "query_vector_dim": retrieval["query_vector_dim"],
+        "query_2d": retrieval["query_2d"],
+        "vector_results": retrieval["vector_results"],
+        "bm25_results": retrieval["bm25_results"],
+        "hybrid_results": retrieval["hybrid_results"],
+        "rerank": retrieval["rerank"],
+        "selected_passages": [
+            {
+                "tag": f"S{i}",
+                "chunk_id": p["chunk_id"],
+                "source": p["source"],
+                "text": p["text"],
+                "start_char": p["start_char"],
+                "end_char": p["end_char"],
+                "metadata": p["metadata"],
+                "vector_score": p.get("vector_score"),
+                "bm25_score": p.get("bm25_score"),
+                "hybrid_score": p.get("hybrid_score"),
+                "rerank_score": p.get("rerank_score"),
+                "rank_delta": p.get("rank_delta"),
+            }
+            for i, p in enumerate(prompt_bundle["ordered_passages"], start=1)
+        ],
+        "threshold_check": threshold_check,
+        "exact_prompt": prompt_bundle["full_prompt"],
+        "prompt_tokens_approx": prompt_bundle["approx_tokens"],
+        "prompt_chars": prompt_bundle["char_count"],
+        "buried_position": prompt_bundle["buried_position"],
+        "answer": answer_text,
+        "citations": citations,
+        "closed_book_answer": closed_book_answer,
+        "warnings": warnings,
+        "staleness": staleness,
+    }

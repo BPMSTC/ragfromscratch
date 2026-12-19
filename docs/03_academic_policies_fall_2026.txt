@@ -1,0 +1,19 @@
+Title: Academic Policies and Green Compute Charter (Fall 2026)
+Document ID: POL-ACAD-2026
+Effective Date: 2026-09-01
+Version: Fall 2026 (Current)
+
+LATE SUBMISSION AND FLEX TOKEN POLICY (FALL 2026)
+Beginning in Fall 2026, all coursework carries a 48-hour late submission grace period with zero grade penalty when redeemed with a Flex Token. Each student receives 2 Flex Tokens per semester. After the 48-hour grace period or once Flex Tokens are depleted, late submissions lose 15% per calendar day and are closed permanently after 5 days.
+
+CAPSTONE GRADING STANDARDS (FALL 2026)
+To pass the senior capstone course and qualify for graduation, students must earn a minimum passing capstone grade of 82% (B-). Capstone evaluations consist of 40% technical architecture, 35% working prototype demonstration, and 25% automated evaluation and documentation quality.
+
+EMERGENCY LAB OVERRIDE AND ACCESS PROTOCOL
+Standard student badge access operates from 7:00 AM until 10:00 PM on weekdays. During finals week and accredited research sprints, students occasionally need extended overnight access to restricted instrumentation bays. Emergency lab keycard overrides are strictly approved by Dean Elena Vance in Building C, Room 410, and require Form LR-9. Requests must be submitted at least 24 hours before the requested entry window and co-signed by the supervising faculty advisor.
+
+GREEN COMPUTE CHARTER AND LOCAL DEV SERVERS
+Under the Northstar Green Compute Charter, standard HTTP development servers deployed on campus networks must bind exclusively to port 9443 rather than port 8000 or 8080 so traffic passes through the campus TLS telemetry proxy. In addition, maximum continuous GPU training job runtime on shared lab nodes is capped at 37 minutes per submission to guarantee fair scheduling for all lab sections.
+
+AI ASSISTANCE AND CITATION RULES
+Students may use AI coding and research assistants on formative lab exercises provided they include a brief disclosure comment explaining which sections were AI-assisted. On open-book practical exams, answers that rely on retrieved documents must cite exact document IDs or passage tags. Submitting fabricated citations or unverified claims constitutes an academic integrity violation.

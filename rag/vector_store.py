@@ -1,294 +1,193 @@
-"""
-Vector Store Module
-===================
+"""Step 4 & 5: Plain-List Vector Catalog + Exact Linear Search + Stale Index Check.
 
-This module provides persistent storage for embeddings using ChromaDB.
+Saves every chunk alongside its embedding vector and metadata in a human-readable
+JSON file (`data/vector_store.json`).
 
-What is a Vector Store?
-----------------------
-A vector store (or vector database) is a specialized database for:
-1. Storing high-dimensional vectors (embeddings)
-2. Efficiently finding similar vectors (similarity search)
-
-Unlike traditional databases that match exact values, vector stores
-find the "closest" vectors to a query vector.
-
-Why ChromaDB?
-------------
-ChromaDB is great for learning because:
-- Simple Python API
-- Runs locally (no external server needed)
-- Persistent storage (survives restarts)
-- Built-in embedding support (though we use our own)
-- Open source and free
-
-How Similarity Search Works:
----------------------------
-1. You provide a query vector (the question's embedding)
-2. ChromaDB compares it against all stored vectors
-3. It returns the K most similar vectors (and their associated text)
-
-The comparison uses a distance metric (like cosine similarity or L2 distance).
-ChromaDB handles the math efficiently even with millions of vectors.
+Search is intentionally a plain Python `for` loop comparing the question vector
+against every stored chunk one-by-one using cosine similarity — proving that
+vector search isn't magic! Production databases (FAISS, Chroma, pgvector) exist
+to accelerate this exact same nearest-neighbor lookup at millions of vectors.
 """
 
-from typing import List, Optional, Dict, Any
-from dataclasses import dataclass
-import chromadb
+from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Dict, Any, Optional
 
-@dataclass
-class SearchResult:
-    """
-    A single result from a similarity search.
-    
-    Attributes:
-        text: The chunk text that was found
-        source: The original document this came from
-        chunk_index: Position of this chunk in the original document
-        distance: How far this result is from the query (lower = more similar)
-        similarity: Similarity score (higher = more similar, derived from distance)
-        metadata: Additional stored information
-    """
-    text: str
-    source: str
-    chunk_index: int
-    distance: float
-    similarity: float
-    metadata: Dict[str, Any]
-    
-    def __str__(self) -> str:
-        return (
-            f"[{self.source}, chunk {self.chunk_index}] "
-            f"(similarity: {self.similarity:.3f})\n"
-            f"{self.text[:200]}{'...' if len(self.text) > 200 else ''}"
-        )
+from rag.cleaner import file_sha256, list_library_files
+from rag.config import VECTOR_STORE_PATH
+from rag.similarity import cosine_similarity, project_to_2d, apply_pca_2d
 
 
 class VectorStore:
-    """
-    A wrapper around ChromaDB for storing and searching document embeddings.
-    
-    Usage:
-        store = VectorStore()
-        store.add_documents(chunks, embeddings)
-        results = store.search(query_embedding, k=5)
-    """
-    
-    def __init__(
+    """Human-readable JSON-backed vector store with exact linear scan."""
+
+    def __init__(self, path: Path = VECTOR_STORE_PATH):
+        self.path = Path(path)
+        self.records: List[Dict[str, Any]] = []
+        self.meta: Dict[str, Any] = {}
+        self.file_snapshot: Dict[str, Dict[str, Any]] = {}
+        self.pca_model: Dict[str, Any] = {}
+        self.coords_2d: List[Dict[str, Any]] = []
+
+    def build(
         self,
-        collection_name: str = "rag_documents",
-        persist_directory: str = "./chroma_db"
-    ):
-        """
-        Initialize the vector store.
-        
-        Args:
-            collection_name: Name for this collection of documents
-            persist_directory: Where to save the database on disk
-        """
-        self.collection_name = collection_name
-        self.persist_directory = persist_directory
-        
-        # Create ChromaDB client with persistence
-        # Using PersistentClient for data that survives restarts
-        self.client = chromadb.PersistentClient(path=persist_directory)
-        
-        # Get or create the collection
-        # Using cosine similarity (best for text embeddings)
-        self.collection = self.client.get_or_create_collection(
-            name=collection_name,
-            metadata={"hnsw:space": "cosine"}  # Use cosine similarity
-        )
-    
-    def add_documents(
-        self,
-        texts: List[str],
+        chunks: List[Dict[str, Any]],
         embeddings: List[List[float]],
-        sources: List[str],
-        chunk_indices: List[int],
-        metadatas: Optional[List[Dict[str, Any]]] = None
-    ) -> int:
-        """
-        Add documents to the vector store.
-        
-        How it works:
-        1. Generate unique IDs for each document
-        2. Store the text, embedding, and metadata together
-        3. ChromaDB indexes the embeddings for fast search
-        
-        Args:
-            texts: The chunk texts to store
-            embeddings: The embedding vectors for each chunk
-            sources: The source document for each chunk
-            chunk_indices: The chunk index for each chunk
-            metadatas: Optional additional metadata for each chunk
-            
-        Returns:
-            Number of documents added
-        """
-        if not texts:
-            return 0
-        
-        # Generate unique IDs
-        # Using source + chunk_index ensures uniqueness
-        ids = [f"{source}_{idx}" for source, idx in zip(sources, chunk_indices)]
-        
-        # Prepare metadata
-        if metadatas is None:
-            metadatas = [{} for _ in texts]
-        
-        # Add source and chunk_index to metadata
-        for i, meta in enumerate(metadatas):
-            meta["source"] = sources[i]
-            meta["chunk_index"] = chunk_indices[i]
-        
-        # Add to ChromaDB
-        self.collection.add(
-            ids=ids,
-            documents=texts,
-            embeddings=embeddings,
-            metadatas=metadatas
-        )
-        
-        return len(texts)
-    
-    def search(
-        self,
-        query_embedding: List[float],
-        k: int = 5,
-        where: Optional[Dict[str, Any]] = None
-    ) -> List[SearchResult]:
-        """
-        Search for similar documents.
-        
-        How it works:
-        1. Take the query embedding (your question's vector)
-        2. Compare against all stored embeddings
-        3. Return the k most similar results
-        
-        The "distance" returned is based on cosine similarity:
-        - Distance closer to 0 = more similar
-        - We convert to similarity (1 - distance) for easier understanding
-        
-        Args:
-            query_embedding: The embedding vector to search for
-            k: Number of results to return (default: 5)
-            where: Optional filter on metadata
-            
-        Returns:
-            List of SearchResult objects, sorted by similarity (best first)
-        """
-        # Query ChromaDB
-        results = self.collection.query(
-            query_embeddings=[query_embedding],
-            n_results=k,
-            where=where,
-            include=["documents", "metadatas", "distances"]
-        )
-        
-        # Convert to SearchResult objects
-        search_results = []
-        
-        # Results are nested in lists (because you can query multiple at once)
-        if results["documents"] and results["documents"][0]:
-            for i in range(len(results["documents"][0])):
-                distance = results["distances"][0][i]
-                # Convert distance to similarity (for cosine, similarity = 1 - distance)
-                similarity = 1 - distance
-                
-                metadata = results["metadatas"][0][i]
-                
-                search_results.append(SearchResult(
-                    text=results["documents"][0][i],
-                    source=metadata.get("source", "unknown"),
-                    chunk_index=metadata.get("chunk_index", -1),
-                    distance=distance,
-                    similarity=similarity,
-                    metadata=metadata
-                ))
-        
-        return search_results
-    
-    def get_stats(self) -> Dict[str, Any]:
-        """
-        Get statistics about the vector store.
-        
-        Returns:
-            Dictionary with count and other stats
-        """
-        return {
-            "collection_name": self.collection_name,
-            "document_count": self.collection.count(),
-            "persist_directory": self.persist_directory
+        *,
+        provider: str,
+        embed_model: str,
+        file_snapshot: Dict[str, Dict[str, Any]],
+        settings: Dict[str, Any],
+    ) -> None:
+        """Populate the catalog from chunked documents and their embeddings."""
+        if len(chunks) != len(embeddings):
+            raise ValueError("Chunk count and embedding count must match.")
+
+        self.records = []
+        for chunk, vec in zip(chunks, embeddings):
+            self.records.append(
+                {
+                    "chunk_id": chunk["chunk_id"],
+                    "source": chunk["source"],
+                    "text": chunk["text"],
+                    "start_char": chunk["start_char"],
+                    "end_char": chunk["end_char"],
+                    "cut_mid_word": chunk.get("cut_mid_word", False),
+                    "metadata": chunk["metadata"],
+                    "embedding": [round(float(x), 6) for x in vec],
+                }
+            )
+
+        coords, model = project_to_2d(embeddings)
+        self.pca_model = model
+        self.coords_2d = [
+            {
+                "chunk_id": rec["chunk_id"],
+                "source": rec["source"],
+                "x": x,
+                "y": y,
+                "is_outdated": bool(rec["metadata"].get("is_outdated", False)),
+                "preview": rec["text"][:100].replace("\n", " "),
+            }
+            for rec, (x, y) in zip(self.records, coords)
+        ]
+
+        self.file_snapshot = file_snapshot
+        self.meta = {
+            "indexed_at": datetime.now(timezone.utc).isoformat(),
+            "provider": provider,
+            "embed_model": embed_model,
+            "dimensions": len(embeddings[0]) if embeddings else 0,
+            "num_chunks": len(self.records),
+            "num_documents": len(file_snapshot),
+            "settings": settings,
         }
-    
-    def clear(self) -> None:
-        """
-        Delete all documents from the vector store.
-        
-        Useful for starting fresh or in demos.
-        """
-        # Delete and recreate the collection
-        self.client.delete_collection(self.collection_name)
-        self.collection = self.client.get_or_create_collection(
-            name=self.collection_name,
-            metadata={"hnsw:space": "cosine"}
-        )
-    
-    def list_sources(self) -> List[str]:
-        """
-        Get a list of unique source documents in the store.
-        
-        Returns:
-            List of source document names
-        """
-        # Get all documents with their metadata
-        results = self.collection.get(include=["metadatas"])
-        
-        if not results["metadatas"]:
+
+    def save(self) -> None:
+        """Write the vector catalog to disk as readable JSON."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "meta": self.meta,
+            "file_snapshot": self.file_snapshot,
+            "pca_model": self.pca_model,
+            "coords_2d": self.coords_2d,
+            "records": self.records,
+        }
+        self.path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def load(self) -> bool:
+        """Load the vector catalog from disk. Returns False if missing."""
+        if not self.path.exists():
+            return False
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        self.meta = payload.get("meta", {})
+        self.file_snapshot = payload.get("file_snapshot", {})
+        self.pca_model = payload.get("pca_model", {})
+        self.coords_2d = payload.get("coords_2d", [])
+        self.records = payload.get("records", [])
+        return True
+
+    def project_point(self, vector: List[float]) -> Dict[str, float]:
+        """Project a query vector onto the catalog's 2D Meaning Map."""
+        x, y = apply_pca_2d(vector, self.pca_model)
+        return {"x": x, "y": y}
+
+    def search(self, query_vector: List[float], top_k: int = 5) -> List[Dict[str, Any]]:
+        """Brute-force exact nearest-neighbor search over every stored vector."""
+        if not self.records:
             return []
-        
-        sources = set()
-        for metadata in results["metadatas"]:
-            if "source" in metadata:
-                sources.add(metadata["source"])
-        
-        return sorted(list(sources))
+        expected_dim = len(self.records[0]["embedding"])
+        if len(query_vector) != expected_dim:
+            raise ValueError(
+                f"Embedding dimension mismatch: index has {expected_dim} dims, "
+                f"but query vector has {len(query_vector)} dims. "
+                "Please re-run Phase 1 Ingestion after changing embedding models!"
+            )
 
+        scored: List[Dict[str, Any]] = []
+        # This plain `for` loop IS vector search at its core!
+        for rec in self.records:
+            score = cosine_similarity(query_vector, rec["embedding"])
+            scored.append(
+                {
+                    "chunk_id": rec["chunk_id"],
+                    "source": rec["source"],
+                    "text": rec["text"],
+                    "start_char": rec["start_char"],
+                    "end_char": rec["end_char"],
+                    "metadata": rec["metadata"],
+                    "vector_score": round(score, 4),
+                    "score": round(score, 4),
+                }
+            )
 
-def explain_search_results(
-    query: str,
-    results: List[SearchResult]
-) -> str:
-    """
-    Create an educational explanation of search results.
-    
-    Args:
-        query: The original question
-        results: The search results
-        
-    Returns:
-        Human-readable explanation
-    """
-    lines = [
-        "Vector Search Results",
-        "=" * 50,
-        f'\nQuery: "{query}"',
-        f"\nFound {len(results)} relevant chunks:\n"
-    ]
-    
-    for i, result in enumerate(results, 1):
-        lines.append(f"Result {i}:")
-        lines.append(f"  Source: {result.source} (chunk {result.chunk_index})")
-        lines.append(f"  Similarity: {result.similarity:.3f} ({result.similarity*100:.1f}%)")
-        lines.append(f"  Text preview: {result.text[:150]}...")
-        lines.append("")
-    
-    lines.append("\nHow to interpret similarity scores:")
-    lines.append("  0.90+ : Very similar (excellent match)")
-    lines.append("  0.80-0.90: Similar (good match)")
-    lines.append("  0.70-0.80: Somewhat similar (may be relevant)")
-    lines.append("  <0.70: Less similar (might not be relevant)")
-    
-    return "\n".join(lines)
+        scored.sort(key=lambda x: x["vector_score"], reverse=True)
+        for rank, item in enumerate(scored, start=1):
+            item["vector_rank"] = rank
+        return scored[: max(1, top_k)]
+
+    def check_staleness(self, current_files: Optional[List[Path]] = None) -> Dict[str, Any]:
+        """Detect if documents changed, were added, or removed since last ingestion."""
+        if not self.records:
+            return {
+                "is_stale": True,
+                "reason": "Index has not been built yet.",
+                "modified": [],
+                "added": [],
+                "removed": [],
+            }
+
+        files = list_library_files() if current_files is None else current_files
+        current_map = {p.name: p for p in files}
+        indexed_names = set(self.file_snapshot.keys())
+        current_names = set(current_map.keys())
+
+        added = sorted(current_names - indexed_names)
+        removed = sorted(indexed_names - current_names)
+        modified: List[str] = []
+
+        for name in sorted(current_names & indexed_names):
+            saved_hash = self.file_snapshot[name].get("file_hash")
+            now_hash = file_sha256(current_map[name])
+            if now_hash != saved_hash:
+                modified.append(name)
+
+        is_stale = bool(added or removed or modified)
+        reasons = []
+        if added:
+            reasons.append(f"added: {', '.join(added)}")
+        if removed:
+            reasons.append(f"removed: {', '.join(removed)}")
+        if modified:
+            reasons.append(f"modified: {', '.join(modified)}")
+
+        return {
+            "is_stale": is_stale,
+            "reason": "; ".join(reasons) if reasons else "Index matches current library files.",
+            "modified": modified,
+            "added": added,
+            "removed": removed,
+        }

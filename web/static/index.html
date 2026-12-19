@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAG From Scratch — Glass-Box Teaching Lab</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">RAG</div>
+      <div>
+        <h1>RAG From Scratch <span class="badge-subtle">Zero Frameworks</span></h1>
+        <p class="brand-sub">Visual Two-Phase Glass-Box Teaching Lab &bull; Steps 1–11</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div id="stale-banner" class="status-pill status-fresh">
+        <span id="status-dot" class="dot"></span>
+        <span id="index-status-text">Loading index...</span>
+      </div>
+      <button id="btn-sim-edit" class="btn btn-ghost btn-sm" title="Edit a doc on disk to watch Stale Index detection trigger">
+        Simulate File Edit
+      </button>
+      <button id="btn-open-provider" class="btn btn-outline btn-sm">
+        Provider: <strong id="active-provider-label">...</strong>
+      </button>
+    </div>
+  </header>
+
+  <nav class="main-tabs">
+    <button class="tab-btn active" data-tab="phase1">
+      <span class="tab-kicker">Phase 1 &bull; Runs Ahead of Time</span>
+      <span>Prepare Library (1–4)</span>
+    </button>
+    <button class="tab-btn" data-tab="phase2">
+      <span class="tab-kicker">Phase 2 &bull; Runs Every Query</span>
+      <span>Ask &amp; Break It (5–10)</span>
+    </button>
+    <button class="tab-btn" data-tab="eval">
+      <span class="tab-kicker">Verification &bull; Split Grade</span>
+      <span>Evaluation (11)</span>
+    </button>
+  </nav>
+
+  <main class="container">
+    <!-- ==================== PHASE 1 ==================== -->
+    <section id="tab-phase1" class="tab-panel active">
+      <div class="insight-strip">
+        <strong>Phase 1 — Preparing the Library (Ingestion):</strong>
+        Runs <em>once</em> before anyone asks a question — like a librarian cataloging every book. Click any stage in the diagram below to jump straight to it.
+      </div>
+
+      <!-- Phase 1 Interactive Pipeline Diagram -->
+      <div class="card pipeline-card">
+        <div class="pipeline-label">Phase 1 Visual Flow — Click any stage to inspect</div>
+        <div id="phase1-pipeline-svg" class="svg-wrap"></div>
+      </div>
+
+      <!-- STEP 1: Load & Clean -->
+      <div class="card" id="step-1-card">
+        <div class="card-header">
+          <div>
+            <span class="step-badge">Step 1</span>
+            <h2>Load &amp; Clean the Documents</h2>
+            <p class="muted">Raw files contain junk that confuses search. Every colored highlight on the left shows exactly what gets stripped or repaired before chunking.</p>
+          </div>
+          <div class="row-actions">
+            <label class="toggle">
+              <input type="checkbox" id="chk-clean-enabled" checked />
+              <span>Cleaning ON</span>
+            </label>
+            <label class="btn btn-outline btn-sm file-btn">
+              Upload Doc
+              <input type="file" id="upload-doc-input" accept=".txt,.md,.html,.htm,.pdf" hidden />
+            </label>
+            <label class="toggle trap-toggle" title="Toggle the Fall 2025 outdated policy lookalike">
+              <input type="checkbox" id="chk-outdated-doc" />
+              <span>Include Outdated 2025 Trap</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="doc-picker-row">
+          <label for="doc-select"><strong>Document:</strong></label>
+          <select id="doc-select"></select>
+          <div id="clean-stats-pills" class="pills"></div>
+        </div>
+
+        <!-- Visual Composition Bar (Signal vs Noise) -->
+        <div class="visual-box">
+          <div class="visual-box-title">Extraction Breakdown: Kept Signal vs. Stripped Junk</div>
+          <div id="clean-funnel-svg" class="svg-wrap"></div>
+          <div class="legend-row compact-legend">
+            <span class="legend-item"><span class="legend-swatch sw-clean"></span>Kept Clean Prose</span>
+            <span class="legend-item"><span class="legend-swatch sw-html"></span>HTML Boilerplate (<code>&lt;nav&gt;</code>, <code>&lt;script&gt;</code>, cookies)</span>
+            <span class="legend-item"><span class="legend-swatch sw-header"></span>Repeating Print Headers / Footers</span>
+            <span class="legend-item"><span class="legend-swatch sw-hyphen"></span>Broken Line-Wrap Hyphens (<code>au- / thentication</code>)</span>
+            <span class="legend-item"><span class="legend-swatch sw-table"></span>ASCII / Markdown Table Borders</span>
+          </div>
+        </div>
+
+        <div class="split-2">
+          <div>
+            <div class="pane-label pane-raw">Original / Raw Extracted Text (Junk Highlighted)</div>
+            <div id="raw-doc-view" class="code-pane highlighted-raw"></div>
+          </div>
+          <div>
+            <div class="pane-label pane-clean">Cleaned Text (What Actually Gets Chunked)</div>
+            <pre id="clean-doc-view" class="code-pane"></pre>
+          </div>
+        </div>
+
+        <div class="learn-box">
+          <strong>Why this matters (Garbage In, Garbage Out):</strong>
+          Look at the top of <code>01_it_security_and_accounts.html</code> — its <code>&lt;nav&gt;</code> bar contains links like <em>"Cafeteria"</em> and <em>"Parking Permits"</em>.
+          If cleaning is turned <strong>OFF</strong>, those words leak into IT security chunks and pollute their meaning coordinates, causing unrelated queries to pull up the wrong page!
+        </div>
+      </div>
+
+      <!-- STEP 2: Chunking Visualizer -->
+      <div class="card" id="step-2-card">
+        <div class="card-header">
+          <div>
+            <span class="step-badge">Step 2</span>
+            <h2>Chunking — Cut Text Into Index Cards</h2>
+            <p class="muted">A model can't read your whole library at once. See <em>exact</em> chunk windows, overlap bridges, and cut points on the document ruler below.</p>
+          </div>
+          <button id="btn-reindex" class="btn btn-primary">
+            Run Phase 1: Re-Index Library
+          </button>
+        </div>
+
+        <div class="chunk-controls">
+          <div class="segmented" role="group" aria-label="Chunking strategy">
+            <button type="button" class="seg-btn" data-strategy="fixed_chars">Cut Every N Characters</button>
+            <button type="button" class="seg-btn active" data-strategy="paragraph">Cut at Paragraph Breaks</button>
+          </div>
+          <label class="slider-group">
+            <span>Chunk Size: <strong id="lbl-chunk-size">480</strong> chars</span>
+            <input type="range" id="rng-chunk-size" min="120" max="1000" step="20" value="480" />
+          </label>
+          <label class="slider-group">
+            <span>Overlap: <strong id="lbl-chunk-overlap">80</strong> chars</span>
+            <input type="range" id="rng-chunk-overlap" min="0" max="240" step="10" value="80" />
+          </label>
+          <button type="button" id="btn-chunk-trap" class="btn btn-warning btn-sm">
+            Try Broken Slice (180 / 0)
+          </button>
+        </div>
+
+        <!-- Goldilocks Trade-off Visual Graphic -->
+        <div class="tradeoff-strip" id="goldilocks-strip">
+          <div class="tradeoff-item">
+            <span class="tradeoff-dot bad"></span>
+            <div><strong>Too Small (&lt;150 chars)</strong><br /><span class="muted tiny">Precise hits, but loses context &amp; slices facts in half</span></div>
+          </div>
+          <div class="tradeoff-item active-zone">
+            <span class="tradeoff-dot good"></span>
+            <div><strong>Balanced (350–650 chars + overlap)</strong><br /><span class="muted tiny">Keeps whole thoughts intact while staying focused</span></div>
+          </div>
+          <div class="tradeoff-item">
+            <span class="tradeoff-dot warn"></span>
+            <div><strong>Too Big (&gt;900 chars)</strong><br /><span class="muted tiny">Mixes several topics into one blurry "average" vector</span></div>
+          </div>
+        </div>
+
+        <!-- Graphic 1: Interactive Sliding-Window Character Ruler -->
+        <div class="visual-box">
+          <div class="visual-box-head">
+            <div class="visual-box-title">Sliding-Window Ruler (Entire Document: Character 0 &rarr; End)</div>
+            <span class="muted tiny">Click any chunk bar to highlight &amp; scroll to it below &bull; <span style="color:#b91c1c;">&#9986; = sliced sentence/word</span></span>
+          </div>
+          <div id="chunk-ruler-svg" class="svg-wrap ruler-scroll"></div>
+        </div>
+
+        <!-- View Switcher for Detailed Text Inspection -->
+        <div class="chunk-toolbar">
+          <div id="chunk-summary-bar" class="summary-bar"></div>
+          <div class="segmented small" role="group" aria-label="Chunk display mode">
+            <button type="button" class="chunk-view-btn active" data-view="ribbon">Continuous Document Ribbon</button>
+            <button type="button" class="chunk-view-btn" data-view="cards">Index-Card Deck &amp; Anatomy</button>
+          </div>
+        </div>
+
+        <div id="chunk-highlight-view" class="chunk-canvas"></div>
+
+        <div class="learn-box">
+          <strong>Try This Experiment:</strong> Click <strong>Try Broken Slice (180 / 0)</strong> above and switch to <code>03_academic_policies_fall_2026.txt</code>. Watch red <strong>&#9986;</strong> scissors appear right across words and sentences! Then add <strong>Overlap = 60</strong> or switch to <strong>Cut at Paragraph Breaks</strong> to see the yellow safety bridge keep the rule intact.
+        </div>
+      </div>
+
+      <!-- STEP 3: Embeddings & Meaning Map -->
+      <div class="split-2" id="step-3-card">
+        <div class="card">
+          <div class="card-header compact">
+            <div>
+              <span class="step-badge">Step 3</span>
+              <h2>Embeddings — Meaning as Geometry</h2>
+              <p class="muted">An embedding model turns text into a list of numbers (an arrow in space). Similar ideas point in nearly the same direction.</p>
+            </div>
+          </div>
+
+          <div class="preset-chips">
+            <button class="chip" data-a="How do I reset my password?" data-b="I forgot my login">Synonyms (Zero shared words)</button>
+            <button class="chip" data-a="What voltage is part ZX-4821?" data-b="What voltage is part ZX-4812?">Lookalike Codes Trap</button>
+            <button class="chip" data-a="How do I reset my password?" data-b="Where are LiPo batteries stored?">Unrelated Topics</button>
+          </div>
+
+          <div class="form-stack">
+            <input type="text" id="sim-a" value="How do I reset my password?" placeholder="Sentence A" />
+            <input type="text" id="sim-b" value="I forgot my login" placeholder="Sentence B" />
+            <button id="btn-compare-sim" class="btn btn-primary btn-sm">Compare Meaning Vectors</button>
+          </div>
+
+          <div id="sim-result" class="sim-result hidden">
+            <div class="sim-score-row">
+              <div>
+                <span class="tiny muted">Cosine Similarity = cos(&theta;)</span><br />
+                <strong id="sim-verdict" class="sim-verdict"></strong>
+              </div>
+              <strong id="sim-cosine-val" class="big-score">0.00</strong>
+            </div>
+
+            <!-- Live Geometric Angle Protractor SVG -->
+            <div class="protractor-wrap">
+              <div id="sim-protractor-svg" class="svg-wrap"></div>
+            </div>
+
+            <div id="sim-extra-metrics" class="muted tiny"></div>
+
+            <!-- Visual Vector Barcode / Coordinate Heatmap -->
+            <div class="heatmap-box">
+              <div class="visual-box-title">Vector "Barcode" — First 48 Coordinates (Orange = +, White = 0, Blue = &minus;)</div>
+              <div id="sim-heatmap-svg" class="svg-wrap"></div>
+            </div>
+
+            <div class="vec-preview-box">
+              <div><strong>Vector A</strong> <span id="sim-dim-label" class="muted"></span>: <code id="sim-vec-a"></code></div>
+              <div><strong>Vector B</strong>: <code id="sim-vec-b"></code></div>
+            </div>
+          </div>
+
+          <div class="learn-box">
+            <strong>Formula:</strong> <code>cos(&theta;) = (A &middot; B) / (||A|| &times; ||B||)</code>. Notice that vector <em>direction</em> (angle &theta;) measures meaning — <strong>0&deg;</strong> = identical meaning (+1.0), <strong>90&deg;</strong> = unrelated (0.0).
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header compact">
+            <div>
+              <span class="step-badge">Step 3b</span>
+              <h2>2D "Meaning Map" (Pure-Python PCA)</h2>
+              <p class="muted">128+ coordinates squished down to 2D so you can see documents forming topic neighborhoods. <strong>Hover over any dot!</strong></p>
+            </div>
+          </div>
+          <div class="canvas-relative">
+            <canvas id="canvas-meaning-p1" width="540" height="340" class="map-canvas"></canvas>
+            <div id="map-tooltip-p1" class="map-tooltip hidden"></div>
+          </div>
+          <div id="map-legend-p1" class="legend-row"></div>
+          <div class="learn-box">
+            <strong>Notice the Lookalike Trap:</strong> When you enable the <em>Outdated 2025 Trap</em> and re-index, Fall 2025 and Fall 2026 policy dots sit almost right on top of each other because their wording is nearly identical!
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 4: Vector Store Catalog -->
+      <div class="card" id="step-4-card">
+        <div class="card-header compact">
+          <div>
+            <span class="step-badge">Step 4</span>
+            <h2>The Vector Store (Plain-List Catalog)</h2>
+            <p class="muted">Saved as readable JSON (<code>data/vector_store.json</code>). Every row pairs raw text, metadata, and its coordinate list.</p>
+          </div>
+        </div>
+
+        <!-- Visual Diagram: Record Anatomy + Linear Scan vs ANN + SHA-256 Staleness -->
+        <div id="vector-store-diagram-svg" class="svg-wrap visual-box"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Chunk ID</th>
+                <th>Source File</th>
+                <th>Effective Date</th>
+                <th>Chars</th>
+                <th>First 6 Coordinates</th>
+                <th>Passage Preview</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PHASE 2 ==================== -->
+    <section id="tab-phase2" class="tab-panel">
+      <div class="insight-strip">
+        <strong>Phase 2 — Answering a Question (Query Time):</strong>
+        The AI model is only the <em>last</em> step! Every graphic below reveals what happens to your question before and during generation.
+      </div>
+
+      <!-- Phase 2 Interactive Pipeline Diagram -->
+      <div class="card pipeline-card">
+        <div class="pipeline-label">Phase 2 Visual Flow — Live Journey of a Question</div>
+        <div id="phase2-pipeline-svg" class="svg-wrap"></div>
+      </div>
+
+      <!-- Preset Experiments -->
+      <div class="card">
+        <div class="card-header compact">
+          <div>
+            <h2>"Break It On Purpose" Lab Experiments</h2>
+            <p class="muted">Click any card to load the question, flip the right toggles, and watch the visuals show what succeeded or broke.</p>
+          </div>
+        </div>
+        <div class="experiment-grid" id="experiment-presets">
+          <button class="exp-card" data-exp="synonym">
+            <strong>1. Synonym Match</strong>
+            <span>"I forgot my login" &mdash; Vector shines, BM25 misses</span>
+          </button>
+          <button class="exp-card" data-exp="exact_code">
+            <strong>2. Exact Part Number</strong>
+            <span>ZX-4821 vs ZX-4812 &mdash; Hybrid rescues Vector fuzziness</span>
+          </button>
+          <button class="exp-card" data-exp="sliced_chunk">
+            <strong>3. Sliced Sentence Bug</strong>
+            <span>Form LR-9 override &mdash; test Fixed 180 / 0 overlap</span>
+          </button>
+          <button class="exp-card" data-exp="lost_middle">
+            <strong>4. Lost in the Middle</strong>
+            <span>Buries top chunk at #6 inside 12 retrieved passages</span>
+          </button>
+          <button class="exp-card" data-exp="idk_gate">
+            <strong>5. "I Don't Know" Exit</strong>
+            <span>Gluten-free pizza &mdash; toggle threshold ON vs OFF</span>
+          </button>
+          <button class="exp-card" data-exp="outdated">
+            <strong>6. Outdated Lookalike</strong>
+            <span>Fall 2025 vs Fall 2026 grace period trap</span>
+          </button>
+          <button class="exp-card" data-exp="big_picture">
+            <strong>7. Big-Picture Failure</strong>
+            <span>"Summarize all docs and count every rule"</span>
+          </button>
+          <button class="exp-card" data-exp="counter_memory">
+            <strong>8. Counter-Memory Trap</strong>
+            <span>Custom port 9443 vs generic port 8000/8080</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Question Bar + Controls -->
+      <div class="card">
+        <div class="query-bar">
+          <input type="text" id="query-input" value="What voltage and shelf bay is part ZX-4821?" placeholder="Ask a question about the Northstar library..." />
+          <button id="btn-ask" class="btn btn-primary">Ask Open-Book RAG</button>
+        </div>
+
+        <div class="controls-grid">
+          <div>
+            <label class="ctrl-label">Step 6: Search Mode</label>
+            <div class="segmented small">
+              <button type="button" class="q-mode-btn active" data-mode="hybrid">Hybrid (RRF)</button>
+              <button type="button" class="q-mode-btn" data-mode="vector">Meaning Only</button>
+              <button type="button" class="q-mode-btn" data-mode="bm25">Keyword BM25</button>
+            </div>
+          </div>
+
+          <label class="slider-group">
+            <span>Step 5: Top-K Chunks = <strong id="lbl-top-k">4</strong></span>
+            <input type="range" id="rng-top-k" min="1" max="15" step="1" value="4" />
+          </label>
+
+          <label class="slider-group">
+            <span>Step 10: Confidence Cutoff = <strong id="lbl-threshold">0.35</strong></span>
+            <input type="range" id="rng-threshold" min="0.05" max="0.80" step="0.05" value="0.35" />
+          </label>
+
+          <div class="checkbox-cluster">
+            <label class="toggle"><input type="checkbox" id="chk-reranker" checked /> <span>Step 7: Reranker</span></label>
+            <label class="toggle"><input type="checkbox" id="chk-threshold" checked /> <span>Step 10: "I Don't Know" Gate</span></label>
+            <label class="toggle"><input type="checkbox" id="chk-bury-middle" /> <span>Bury #1 Chunk in Middle</span></label>
+            <label class="toggle"><input type="checkbox" id="chk-loose-prompt" /> <span>Loose Prompt (Risk Hallucination)</span></label>
+            <label class="toggle"><input type="checkbox" id="chk-closed-book" checked /> <span>Compare vs Closed-Book</span></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Warnings Banner -->
+      <div id="warnings-box" class="warnings-stack hidden"></div>
+
+      <!-- Answer + Citations + Closed Book -->
+      <div id="answer-section" class="hidden">
+        <!-- Step 10 Visual Confidence Gate Thermometer -->
+        <div class="card" id="step-10-card">
+          <div class="card-header compact">
+            <div>
+              <span class="step-badge">Step 10</span>
+              <h2>Confidence Safety Gate ("I Don't Know" Exit)</h2>
+              <p class="muted">If the best match scores below the vertical cutoff line, RAG safely stops instead of letting the AI invent an answer.</p>
+            </div>
+            <div id="threshold-pill" class="threshold-status"></div>
+          </div>
+          <div id="threshold-gauge-svg" class="svg-wrap"></div>
+        </div>
+
+        <div class="split-2" id="step-9-card">
+          <div class="card answer-card">
+            <div class="card-header compact">
+              <div>
+                <span class="step-badge">Step 9</span>
+                <h2 id="answer-heading">Open-Book Answer (RAG)</h2>
+              </div>
+              <span id="answer-meta" class="muted tiny"></span>
+            </div>
+            <div id="rag-answer-body" class="answer-body"></div>
+            <div id="citations-bar" class="citations-row"></div>
+            <p class="muted tiny" style="margin-top:8px;">Click any colored <code>[S#]</code> citation pill to jump directly to its highlighted source passage.</p>
+          </div>
+
+          <div class="card answer-card closed-book-card" id="closed-book-panel">
+            <div class="card-header compact">
+              <div>
+                <span class="step-badge badge-gray">Baseline</span>
+                <h2>Closed-Book Answer (No RAG)</h2>
+              </div>
+            </div>
+            <p class="muted tiny">What the AI replies when it gets <em>zero</em> retrieved pages from your library.</p>
+            <div id="closed-book-body" class="answer-body"></div>
+          </div>
+        </div>
+
+        <!-- Step 5 & 6: Visual RRF Fusion Funnel + 3-Column Comparison -->
+        <div class="card" id="step-5-6-card">
+          <div class="card-header compact">
+            <div>
+              <span class="step-badge">Steps 5 &amp; 6</span>
+              <h2>Hybrid Search: Keyword (BM25) + Meaning (Vector) &rarr; RRF Merge</h2>
+              <p class="muted">BM25 catches exact codes like <code>ZX-4821</code>; Vector embeddings catch synonyms like <em>"login" &harr; "credential"</em>. Reciprocal Rank Fusion merges both lists.</p>
+            </div>
+          </div>
+
+          <div class="visual-box">
+            <div class="visual-box-title">Live Fusion Diagram: <code>RRF = 0.5 / (60 + rank_BM25) + 0.5 / (60 + rank_Vector)</code></div>
+            <div id="rrf-funnel-svg" class="svg-wrap"></div>
+          </div>
+
+          <div class="cols-3">
+            <div>
+              <div class="col-head col-bm25">Keyword Only (BM25)</div>
+              <div id="col-bm25-list" class="rank-list"></div>
+            </div>
+            <div>
+              <div class="col-head col-vec">Meaning Only (Vector Cosine)</div>
+              <div id="col-vec-list" class="rank-list"></div>
+            </div>
+            <div>
+              <div class="col-head col-hyb">Hybrid Merged (RRF)</div>
+              <div id="col-hyb-list" class="rank-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 7 Reranking Slope Graph + Live Query Map -->
+        <div class="split-2" id="step-7-card">
+          <div class="card">
+            <div class="card-header compact">
+              <div>
+                <span class="step-badge">Step 7</span>
+                <h2>Reranker: Before &rarr; After Slope Graph</h2>
+                <p class="muted">A pickier second judge reorders candidates. Green lines moved UP; red lines dropped DOWN.</p>
+              </div>
+              <span id="rerank-mode-badge" class="badge-subtle"></span>
+            </div>
+            <div id="rerank-slope-svg" class="svg-wrap visual-box"></div>
+            <div id="rerank-list" class="rerank-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header compact">
+              <div>
+                <span class="step-badge">Visual</span>
+                <h2>Query Plotted on the Meaning Map</h2>
+                <p class="muted">The amber star is your question; dashed lines connect to its Top-K retrieved neighbors.</p>
+              </div>
+            </div>
+            <div class="canvas-relative">
+              <canvas id="canvas-meaning-p2" width="540" height="320" class="map-canvas"></canvas>
+              <div id="map-tooltip-p2" class="map-tooltip hidden"></div>
+            </div>
+            <div class="learn-box">
+              <strong>Watch the lines:</strong> If the amber query star lands close to unrelated documents, try comparing <em>BM25</em> vs. <em>Vector</em> in Step 6 to see why!
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 8: Prompt Sandwich + Lost in the Middle U-Curve + Exact Prompt Reveal -->
+        <div class="card" id="step-8-card">
+          <div class="card-header compact">
+            <div>
+              <span class="step-badge">Step 8</span>
+              <h2>Build the Prompt (RAG Demystified!)</h2>
+              <p class="muted">This is the biggest "aha" moment: RAG is mostly well-organized copy-and-paste into a prompt.</p>
+            </div>
+            <span id="prompt-size-badge" class="badge-subtle"></span>
+          </div>
+
+          <div class="split-2" style="margin-bottom: 14px;">
+            <div class="visual-box" style="margin-bottom:0;">
+              <div class="visual-box-title">Prompt Anatomy Stack (% of Prompt Characters)</div>
+              <div id="prompt-sandwich-svg" class="svg-wrap"></div>
+            </div>
+            <div class="visual-box" style="margin-bottom:0;">
+              <div class="visual-box-title">"Lost in the Middle" Attention U-Curve</div>
+              <div id="attention-ucurve-svg" class="svg-wrap"></div>
+            </div>
+          </div>
+
+          <pre id="exact-prompt-view" class="prompt-pane"></pre>
+        </div>
+
+        <!-- Full Selected Passages (citation scroll target) -->
+        <div class="card">
+          <div class="card-header compact">
+            <div>
+              <span class="step-badge">Sources</span>
+              <h2>Retrieved Passages Passed to the Prompt</h2>
+              <p class="muted">Click any <code>[S#]</code> citation pill in the answer above to scroll straight to its source passage here.</p>
+            </div>
+          </div>
+          <div id="selected-passages-list" class="passages-stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STEP 11: EVAL ==================== -->
+    <section id="tab-eval" class="tab-panel">
+      <div class="insight-strip">
+        <strong>Step 11 — Checking That It Works (Split Grade):</strong>
+        Change chunk size, switch off Hybrid Search, or move the confidence cutoff — then re-run these 25 questions to see <em>which half broke</em>: Retrieval or Generation!
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <span class="step-badge">Step 11</span>
+            <h2>25-Question Evaluation Scorecard</h2>
+            <p class="muted">Tests your currently indexed library and current Phase 2 settings (including 3 out-of-scope "I don't know" traps).</p>
+          </div>
+          <button id="btn-run-eval" class="btn btn-primary">Run 25-Question Evaluation</button>
+        </div>
+
+        <!-- Two-Stage Visual Diagnostic Flowchart -->
+        <div class="visual-box">
+          <div class="visual-box-title">Two-Stage Diagnostic Flow — Pinpointing Which Half Failed</div>
+          <div id="eval-diagnostic-svg" class="svg-wrap"></div>
+        </div>
+
+        <div id="eval-kpi-row" class="kpi-row hidden">
+          <div class="kpi-card">
+            <span class="kpi-label">Retrieval Grade</span>
+            <strong id="kpi-retrieval" class="kpi-num">0%</strong>
+            <span id="kpi-retrieval-sub" class="muted tiny"></span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Generation Grade</span>
+            <strong id="kpi-generation" class="kpi-num">0%</strong>
+            <span id="kpi-generation-sub" class="muted tiny"></span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Mean Reciprocal Rank</span>
+            <strong id="kpi-mrr" class="kpi-num">0.000</strong>
+            <span class="muted tiny">1.000 = always rank #1</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Verdict Breakdown</span>
+            <div id="eval-verdict-pills" class="pills"></div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Category</th>
+                <th>Question</th>
+                <th>Retrieval</th>
+                <th>Generation</th>
+                <th>Rank</th>
+                <th>Score</th>
+                <th>Verdict &amp; Diagnosis</th>
+              </tr>
+            </thead>
+            <tbody id="eval-tbody">
+              <tr><td colspan="8" class="muted center-cell">Click <strong>Run 25-Question Evaluation</strong> to grade the current pipeline.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Provider Config Modal -->
+  <div id="provider-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="card-header compact">
+        <h2>Model Provider Settings</h2>
+        <button id="btn-close-modal" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <p class="muted tiny">Works offline immediately in Demo Mode. Switch to local Ollama (free) or Gemini/OpenAI anytime. Remember to re-run Phase 1 ingestion after changing embedding providers!</p>
+      <div class="form-stack">
+        <label class="ctrl-label">Provider Mode
+          <select id="prov-select">
+            <option value="auto">Auto Detect</option>
+            <option value="demo">Offline Demo Mode (Zero Setup)</option>
+            <option value="ollama">Ollama (Local HTTP)</option>
+            <option value="gemini">Google Gemini REST API</option>
+            <option value="openai">OpenAI REST API</option>
+          </select>
+        </label>
+        <label class="ctrl-label">Ollama URL <input type="text" id="prov-ollama-url" value="http://localhost:11434" /></label>
+        <div class="split-2">
+          <label class="ctrl-label">Ollama Embed Model <input type="text" id="prov-ollama-embed" value="nomic-embed-text" /></label>
+          <label class="ctrl-label">Ollama Chat Model <input type="text" id="prov-ollama-chat" value="llama3.2" /></label>
+        </div>
+        <label class="ctrl-label">Gemini API Key (optional, kept in memory) <input type="password" id="prov-gemini-key" placeholder="Leave blank to keep existing" /></label>
+        <label class="ctrl-label">OpenAI API Key (optional, kept in memory) <input type="password" id="prov-openai-key" placeholder="Leave blank to keep existing" /></label>
+        <button id="btn-save-provider" class="btn btn-primary">Save Provider Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
